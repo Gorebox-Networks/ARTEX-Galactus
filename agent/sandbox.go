@@ -63,6 +63,12 @@ func SandboxRequired() bool {
 	return ex != nil && ex.Mode == sandbox.ModeRequired
 }
 
+// SandboxContextMissing reports a required-mode run with no task sandbox to execute in, such as a standalone chat (#805).
+func SandboxContextMissing(ctx context.Context) bool {
+	_, ok := SandboxRunInfoFromContext(ctx)
+	return SandboxRequired() && !ok
+}
+
 // SandboxRunInfo carries per-task sandbox metadata on context.Context.
 type SandboxRunInfo struct {
 	TaskID       string
@@ -93,6 +99,7 @@ type sandboxCtxKey struct{}
 func WithSandboxRunInfo(ctx context.Context, info SandboxRunInfo) context.Context {
 	if SandboxRequired() && info.TaskID != "" {
 		ctx = intercept.WithRuntimeEgress(ctx)
+		recordSandboxProxyName(info.TaskID, sandbox.ProxyName(info.TaskID))
 	}
 	return context.WithValue(ctx, sandboxCtxKey{}, info)
 }
@@ -191,6 +198,9 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		Capture:      sandboxCapture(ex),
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
+	if err == nil {
+		recordSandboxProxy(info.TaskID, resp.ProxyHosts...)
+	}
 	// A run deadline or task cancellation says nothing about runner health.
 	// Keep this guard even for runner implementations that wrap cancellation.
 	if err != nil && ctx.Err() == nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
@@ -387,7 +397,7 @@ func dialRecordingProxyHop(ctx context.Context, label string, policyFn func(cont
 		return nil, fmt.Errorf("sandbox %s blocked: the recording proxy %s cannot pin its upstream connections", label, hop)
 	}
 	if baseDial == nil {
-		baseDial = (&net.Dialer{}).DialContext
+		baseDial = netroute.DialContext(&net.Dialer{})
 	}
 	conn, err := baseDial(ctx, network, hop)
 	if err != nil {

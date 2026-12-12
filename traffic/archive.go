@@ -138,37 +138,52 @@ func (t *Traffic) ExportHostsBudget(ctx context.Context, hosts []string, dir str
 		placeholders[i] = "?"
 		args[i] = host
 	}
-	rows, err := t.db.QueryContext(ctx, `SELECT id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path
-FROM exchanges WHERE host IN (`+strings.Join(placeholders, ",")+`) ORDER BY ts,id`, args...)
+	// Read the ordered IDs first and close that cursor: the bodies then load one
+	// exchange at a time, so the export needs a single connection and never keeps
+	// more than one exchange's bodies in memory.
+	ids, err := t.archiveExchangeIDs(ctx, strings.Join(placeholders, ","), args)
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
+	// The body columns are NULL when their stored size is over the budget, which
+	// is checked before any of them is used. No applied rewrite rows give SQL
+	// NULL, while applied hooks alone give JSON [].
+	exchange, err := t.db.PrepareContext(ctx, `WITH x AS (
+  SELECT e.*, b.id IS NOT NULL AS has_body,
+    COALESCE(length(CAST(b.req_head AS BLOB)),0)+COALESCE(length(b.req_body),0)+COALESCE(length(CAST(b.resp_head AS BLOB)),0)+COALESCE(length(b.resp_body),0) AS body_bytes
+  FROM exchanges e LEFT JOIN exchange_bodies b ON b.id=e.id WHERE e.id=?1)
+SELECT x.id,x.ts,x.host,x.method,x.url_template,x.url,x.status,x.content_type,x.req_len,x.resp_len,x.path,
+  x.has_body, x.body_bytes, COALESCE(b.req_head,''), b.req_body, COALESCE(b.req_blob,''),
+  COALESCE(b.resp_head,''), b.resp_body, COALESCE(b.resp_blob,''),
+  (SELECT json_group_array(DISTINCT r.rule_id ORDER BY r.rule_id) FILTER (WHERE r.rule_id IS NOT NULL)
+   FROM exchange_rewrites r WHERE r.exchange_id=x.id AND r.outcome='applied' HAVING count(*)>0)
+FROM x LEFT JOIN exchange_bodies b ON b.id=x.id AND x.body_bytes<=?2`)
+	if err != nil {
+		return 0, err
+	}
+	defer exchange.Close()
 	blobs := map[string]struct{}{}
 	var count int64
-	for rows.Next() {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
+	for _, id := range ids {
 		var item ArchiveExchange
 		var legacyPath string
-		if err := rows.Scan(&item.ID, &item.TS, &item.Host, &item.Method, &item.URLTemplate,
-			&item.URL, &item.Status, &item.ContentType, &item.ReqLen, &item.RespLen, &legacyPath); err != nil {
+		var hasBody bool
+		var bodyBytes int64
+		var ruleIDs sql.NullString
+		remaining := maxSnapshotBytes - manifest.written
+		if err := exchange.QueryRowContext(ctx, id, remaining).Scan(&item.ID, &item.TS, &item.Host, &item.Method, &item.URLTemplate,
+			&item.URL, &item.Status, &item.ContentType, &item.ReqLen, &item.RespLen, &legacyPath,
+			&hasBody, &bodyBytes, &item.ReqHead, &item.ReqBody, &item.ReqBlob,
+			&item.RespHead, &item.RespBody, &item.RespBlob, &ruleIDs); err != nil {
 			return 0, err
 		}
-		var reqBlob, respBlob sql.NullString
-		var bodyBytes int64
-		bodyErr := t.db.QueryRowContext(ctx, `SELECT COALESCE(length(CAST(req_head AS BLOB)),0)+COALESCE(length(req_body),0)+COALESCE(length(CAST(resp_head AS BLOB)),0)+COALESCE(length(resp_body),0)
-FROM exchange_bodies WHERE id=?`, item.ID).Scan(&bodyBytes)
-		if bodyErr != nil && !errors.Is(bodyErr, sql.ErrNoRows) {
-			return 0, bodyErr
-		}
-		if bodyBytes < 0 || bodyBytes > maxSnapshotBytes-manifest.written {
+		if bodyBytes < 0 || bodyBytes > remaining {
 			return 0, errTrafficArchiveBudget
 		}
-		err := t.db.QueryRowContext(ctx, `SELECT req_head,req_body,req_blob,resp_head,resp_body,resp_blob
-FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &reqBlob, &item.RespHead, &item.RespBody, &respBlob)
-		if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(legacyPath) != "" {
+		if !hasBody {
+			if strings.TrimSpace(legacyPath) == "" {
+				return 0, sql.ErrNoRows
+			}
 			req, readErr := t.readLegacyExchangeFile(legacyPath, "request.http")
 			if readErr != nil {
 				return 0, readErr
@@ -178,21 +193,15 @@ FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &r
 				return 0, readErr
 			}
 			item.ReqHead, item.RespHead = string(req), string(resp)
-		} else if err != nil {
-			return 0, err
+			if int64(len(req))+int64(len(resp)) > remaining {
+				return 0, errTrafficArchiveBudget
+			}
 		}
-		actualBodyBytes := int64(len(item.ReqHead)) + int64(len(item.ReqBody)) + int64(len(item.RespHead)) + int64(len(item.RespBody))
-		if actualBodyBytes < 0 || actualBodyBytes > maxSnapshotBytes-manifest.written {
-			return 0, errTrafficArchiveBudget
-		}
-		item.ReqBlob, item.RespBlob = reqBlob.String, respBlob.String
-		rewritten, ruleIDs, err := t.RewriteInfo(item.ID)
-		if err != nil {
-			return 0, err
-		}
-		if rewritten {
+		if ruleIDs.Valid {
 			item.Rewritten = true
-			item.RewriteRuleIDs = ruleIDs
+			if err := json.Unmarshal([]byte(ruleIDs.String), &item.RewriteRuleIDs); err != nil {
+				return 0, err
+			}
 		}
 		for _, hash := range []string{item.ReqBlob, item.RespBlob} {
 			if hash != "" {
@@ -213,10 +222,6 @@ FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &r
 		}
 		count++
 	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	_ = rows.Close()
 	if _, err := manifest.Write([]byte(`],"blobs":`)); err != nil {
 		return 0, err
 	}
@@ -269,6 +274,24 @@ FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &r
 		return 0, err
 	}
 	return count, nil
+}
+
+// archiveExchangeIDs lists the exchanges of the hosts in manifest order.
+func (t *Traffic) archiveExchangeIDs(ctx context.Context, placeholders string, args []any) ([]string, error) {
+	rows, err := t.db.QueryContext(ctx, `SELECT id FROM exchanges WHERE host IN (`+placeholders+`) ORDER BY ts,id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (t *Traffic) copyArchiveBlob(ctx context.Context, hash, destinationDir string, maxBytes int64) error {

@@ -40,7 +40,7 @@ func jsonResult(v any) (actool.Result, error) {
 // decides who actually sees any of them.
 //
 //nolint:unused // used as the hostTools provider in wireAgentAugment
-func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
+func (s *Server) hostTools(ctx context.Context) ([]actool.CoreTool, map[string][]string) {
 	if s.taskSandboxes != nil {
 		rows, err := s.m.pg.ListCustomTools()
 		if err != nil {
@@ -53,6 +53,9 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools = append(tools, s.dnslogTool())
 	tools = append(tools, s.findingRetestTools()...)
 	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
+	if agent.SandboxContextMissing(ctx) {
+		return tools, nil
+	}
 	custom, err := s.customTools()
 	if err != nil {
 		log.Printf("[custom-tool] load failed: %v", err)
@@ -403,6 +406,8 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				PlanHeartbeatSeconds: a.PlanHeartbeatSeconds,
 				InterceptRules:       blockRules,
 				TargetGate:           gate,
+				Turbo:                true,
+				TurboChangedBy:       "system",
 			})
 			if err != nil {
 				return actool.Errorf(err.Error()), nil

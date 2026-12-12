@@ -76,7 +76,7 @@ func TestIsolatedHostToolsOmitGlobalCatalog(t *testing.T) {
 	defer pg.Close()
 	manager := &Manager{pg: pg}
 	ordinary := &Server{m: manager}
-	ordinaryTools, _ := ordinary.hostTools()
+	ordinaryTools, _ := ordinary.hostTools(context.Background())
 	ordinaryNames := names(ordinaryTools)
 	for _, key := range []string{"list_tasks", "create_skill", "get_finding_retest_context"} {
 		if ordinaryNames[key] == nil {
@@ -84,7 +84,7 @@ func TestIsolatedHostToolsOmitGlobalCatalog(t *testing.T) {
 		}
 	}
 	isolated := &Server{m: manager, taskSandboxes: &taskSandboxController{}}
-	isolatedTools, deferred := isolated.hostTools()
+	isolatedTools, deferred := isolated.hostTools(context.Background())
 	isolatedNames := names(isolatedTools)
 	for _, key := range []string{"list_tasks", "create_skill", "get_finding_retest_context", "traffic_search"} {
 		if isolatedNames[key] != nil {

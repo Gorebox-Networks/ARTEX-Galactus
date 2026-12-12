@@ -5,6 +5,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY sandbox/ ./sandbox/
 COPY netroute/ ./netroute/
+COPY internal/managementnet/ ./internal/managementnet/
 COPY cmd/artex-mcp-bridge/ ./cmd/artex-mcp-bridge/
 COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
 ARG TARGETOS=linux

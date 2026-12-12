@@ -25,7 +25,7 @@ func TestNewServerInstallsTaskSandboxController(t *testing.T) {
 	if s.taskSandboxes == nil || s.taskSandboxes.broker != backend {
 		t.Fatal("task sandbox controller was not installed during server construction")
 	}
-	hostTools, _ := s.hostTools()
+	hostTools, _ := s.hostTools(context.Background())
 	for _, tool := range hostTools {
 		if tool.Name() == "traffic_search" || tool.Name() == "list_tasks" || tool.Name() == "create_skill" {
 			t.Fatalf("isolated startup exposed host tool %s", tool.Name())

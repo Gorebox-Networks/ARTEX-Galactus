@@ -196,6 +196,8 @@ services:
       ARTEX_TOR_SOCKS_ADDR: ${ARTEX_TOR_SOCKS_ADDR:-tor:9050}
       # Set only when several runners share one Docker engine (see docs/SANDBOX.md).
       ARTEX_RUNNER_INSTANCE: ${ARTEX_RUNNER_INSTANCE:-}
+      ARTEX_WORKER_KVM: ${ARTEX_WORKER_KVM:-}
+      ARTEX_WORKER_KVM_GID: ${ARTEX_WORKER_KVM_GID:-}
       # Recording proxy on capture-net. While traffic capture is on, each task's
       # egress proxy joins that network, checks a request against the task scope
       # first, then sends it through here to be recorded. Set to an empty value

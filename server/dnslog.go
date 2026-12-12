@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/netroute"
 	actool "github.com/Autumn-27/norma/tool"
 	"io"
 	"net"
@@ -90,7 +91,7 @@ type dnslogService struct {
 	sessions map[string]*dnslogSession
 	config   *dnslogConfigValue // latest API save; nil before the first save
 	// Transport is optional for isolated tests; production uses verified TLS and
-	// direct connections, without inheriting an ambient HTTP_PROXY.
+	// netroute (Tor or direct), without inheriting an ambient HTTP_PROXY.
 	Transport http.RoundTripper
 }
 
@@ -123,7 +124,7 @@ func (s *dnslogService) request(ctx context.Context, cfg dnslogConfigValue, meth
 	}
 	transport := s.Transport
 	if transport == nil {
-		t := &http.Transport{DialContext: (&net.Dialer{Timeout: 10 * time.Second, Control: dnslogDialControl}).DialContext, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
+		t := &http.Transport{DialContext: netroute.DialContext(&net.Dialer{Timeout: 10 * time.Second, Control: dnslogDialControl}), TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second}
 		defer t.CloseIdleConnections()
 		transport = t
 	}

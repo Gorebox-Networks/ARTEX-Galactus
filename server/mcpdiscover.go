@@ -35,29 +35,7 @@ func connectMCP(ctx context.Context, m *db.MCPServer, priv ExecPrivilege, taskIs
 	}
 	switch m.Transport {
 	case "stdio":
-		if m.Command == "" {
-			return nil, fmt.Errorf("stdio transport is missing a command")
-		}
-		// The stdio command runs as the executor identity (see execpriv.go).
-		command, args, err := execDropCommand(priv, m.Command, jsonStrSlice(m.Args))
-		if err != nil {
-			return nil, err
-		}
-		// The drop shim rebuilds the environment from the allowlist; the configured
-		// variables of the server are named so it keeps them.
-		env := jsonStrMap(m.Env)
-		// Tor mode: proxy variables for a server that does not set its own.
-		// A server that ignores them connects directly; see NETWORK-MODE.md.
-		for _, kv := range netroute.ChildEnv() {
-			k, v, _ := strings.Cut(kv, "=")
-			if _, set := env[k]; !set {
-				if env == nil {
-					env = map[string]string{}
-				}
-				env[k] = v
-			}
-		}
-		return mcp.NewStdioClient(ctx, m.Name, command, withExecKeep(priv, env), args...)
+		return connectLocalStdioMCP(ctx, m, priv)
 	case "http":
 		if m.URL == "" {
 			return nil, fmt.Errorf("http transport is missing a URL")
@@ -81,6 +59,47 @@ func connectMCP(ctx context.Context, m *db.MCPServer, priv ExecPrivilege, taskIs
 // keep their existing checks.
 func sandboxBlocksStdioMCP(m *db.MCPServer) bool {
 	return agent.SandboxRequired() && (m.Transport == "" || m.Transport == "stdio")
+}
+
+// connectPreparedSharedBrowserMCP is the sole exception to the required-mode
+// panel stdio ban. It accepts only the seeded Playwright MCP after its arguments
+// have been rewritten to an authenticated loopback CDP endpoint by
+// prepareSharedBrowserMCP. Browser calls are still wrapped by sharedBrowserTool,
+// which applies task-scope checks and the shared-browser operator gate.
+func connectPreparedSharedBrowserMCP(ctx context.Context, m *db.MCPServer, priv ExecPrivilege) (mcpClient, error) {
+	if !isPreparedSharedBrowserMCP(m) {
+		return nil, fmt.Errorf("refusing to start a panel shared-browser MCP without its authenticated loopback CDP endpoint")
+	}
+	return connectLocalStdioMCP(ctx, m, priv)
+}
+
+// connectLocalStdioMCP starts an explicitly selected stdio MCP under the
+// configured executor identity. Ordinary calls reach this only outside
+// required sandbox mode; the prepared shared-browser path is separately
+// allowlisted above.
+func connectLocalStdioMCP(ctx context.Context, m *db.MCPServer, priv ExecPrivilege) (mcpClient, error) {
+	if m == nil || m.Command == "" {
+		return nil, fmt.Errorf("stdio transport is missing a command")
+	}
+	command, args, err := execDropCommand(priv, m.Command, jsonStrSlice(m.Args))
+	if err != nil {
+		return nil, err
+	}
+	// The drop shim rebuilds the environment from the allowlist; the configured
+	// variables of the server are named so it keeps them.
+	env := jsonStrMap(m.Env)
+	// Tor mode: proxy variables for a server that does not set its own.
+	// A server that ignores them connects directly; see NETWORK-MODE.md.
+	for _, kv := range netroute.ChildEnv() {
+		k, v, _ := strings.Cut(kv, "=")
+		if _, set := env[k]; !set {
+			if env == nil {
+				env = map[string]string{}
+			}
+			env[k] = v
+		}
+	}
+	return mcp.NewStdioClient(ctx, m.Name, command, withExecKeep(priv, env), args...)
 }
 
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool

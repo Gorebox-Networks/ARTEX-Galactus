@@ -87,7 +87,7 @@ func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
 // archives holds task archives; egress-audit holds proxy audit logs, the
 // runner-owned resolver file, and capture CA certificates; operator-evidence
 // holds server-owned ask_operator screenshots.
-var workspaceDeniedPrefixes = []string{"traffic/_ca", "traffic/_index", "traffic/_blobs", "archives", "egress-audit", "operator-evidence", privateTaskUploadsDir}
+var workspaceDeniedPrefixes = []string{"traffic/_ca", "traffic/_index", "traffic/_blobs", "traffic/_delete_staging", "archives", "egress-audit", "operator-evidence", privateTaskUploadsDir}
 
 // workspacePathDenied reports whether realPath lands in a platform-internal
 // subtree. It compares the canonicalized path relative to the real root, so a

@@ -343,3 +343,47 @@ Evidence, all on a disposable Docker-in-Docker engine with synthetic secrets, ne
 - Full `go test ./...` (the `*AsRoot` server tests from a prebuilt mode-0755 binary), `go vet`, `tsc`, Biome and every web test script passed.
 
 Limits: the evidence is for the Docker backend on Linux. The Kubernetes backend refuses an instance name and was not exercised. Modes other than `required` keep the shared executor identity and report `campaign_boundary: shared`. Process privilege inside the panel container (MCP, custom tools) is unchanged by this boundary.
+
+## Upstream delta and staged deployment verification (2026-12-10)
+
+> Update (2026-12-13): the four upstream commits named below are merged into `main` (`ff8effd8`).
+> The text that follows describes the state on 2026-12-10. `v0.8.0-galactus.1` still lacks them.
+
+The fork's `main` is at `07b9d533f7d0c66543c1bb7b0c02ade2c6372829` (two commits after the tag
+`v0.8.0-galactus.1`). Upstream `BaaRai/ARTEX` `main` is at `5967e8f0` (2026-12-09) and is
+four commits ahead of the fork:
+
+- `da27c31e` — align tool, prompt and skill contracts with the runtime.
+- `741bf6f6` — stabilize prompt cache prefixes, fail closed on truncated compaction, and improve
+  worker tool/limit ergonomics.
+- `49eada36` — merge of upstream #1227 (`fix/harness-cache-and-truncation`).
+- `5967e8f0` — merge of upstream #1228 (`fix/prompt-contract-drift`).
+
+The safest version always wins, and `741bf6f6` is a hardening change: it makes the agent fail
+closed when a compaction is truncated. That behaviour is therefore absent from
+`v0.8.0-galactus.1` and from the binary currently staged in the isolated lab. The delta is
+recorded here rather than silently absorbed, and the merge is deliberately **not** done in this
+tree: a new release artifact must be built with the repository's own toolchain (Go 1.26.11, Node 22
+with corepack and pnpm 12.26.0 for the frontend), and the host used for the maintenance work
+cannot reproduce that build. The supported route is to merge the upstream commits, let CI build the
+tag, then re-stage and re-verify in the same isolated lab before any promotion to a deployed
+instance.
+
+Verified deployment, from the same session:
+
+- `artex-0.8.0-galactus.1-linux-amd64.zip`, SHA-256
+  `068ad6c1e2216cb08f80d1770ddf563115d24d171cfb20ecd02d3519ef8a0c2f`, matching the published
+  `SHA256SUMS`. The extracted binary, SHA-256
+  `6b47d092fba3381e41eaac7c5f5069a384e13f720f0c7df20e845bb691433d70` (56,393,854 bytes), is the
+  one running in the isolated lab, re-hashed after a checkpoint rehearsal.
+- The lab binds only loopback (8789 and the private PostgreSQL on 5433), runs with
+  `ARTEX_NETWORK_MODE=tor`, and its database holds 34 migrations, 78 tables and zero campaigns,
+  tasks or fired goals.
+- The deployed 0.5.1 instance was not touched: `artex.service` still runs the original binary from
+  `/home/user/.local/opt/artex-0.5.1`, `art_ex` still has 55 tables with no task or campaign
+  rows, and it survived a full snapshot restore of the host VM.
+- A detached signature cannot be checked for any commit in this range (`%G?` reports `N`).
+  Provenance rests on the tag, the published `SHA256SUMS`, the Sigstore attestation emitted by the
+  release workflow and the CycloneDX SBOM.
+
+The machine inventory and the rollback procedure are kept by the operator and are not published.

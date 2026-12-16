@@ -37,17 +37,35 @@ done
 out=$(bash scripts/check-fork-links.sh --fix 2>&1) && fail "--fix left docs/b.md but passed: $out"
 grep -qF "docs/b.md:1:" <<<"$out" || fail "--fix should leave the bare repository link: $out"
 grep -qF "docs/a.md" <<<"$out" && fail "--fix left links in docs/a.md: $out"
-expected='git clone https://github.com/cbk914/ARTEX-Galactus.git
-curl -fsSLO https://raw.githubusercontent.com/cbk914/ARTEX-Galactus/main/.env.example
-image: ghcr.io/cbk914/artex-galactus:latest
-image: ghcr.io/cbk914/artex-galactus-runner:v1
-gh attestation verify x.zip --repo cbk914/ARTEX-Galactus
+expected='git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
+curl -fsSLO https://raw.githubusercontent.com/Gorebox-Networks/ARTEX-Galactus/main/.env.example
+image: ghcr.io/gorebox-networks/artex-galactus:latest
+image: ghcr.io/gorebox-networks/artex-galactus-runner:v1
+gh attestation verify x.zip --repo Gorebox-Networks/ARTEX-Galactus
 See [PR #764](https://github.com/BaaRai/ARTEX/pull/764) and [#5](https://github.com/BaaRai/ARTEX/issues/5).
 Fork of [BaaRai/ARTEX](https://github.com/BaaRai/ARTEX) <!-- fork-links: upstream -->
 Uses github.com/BaaRai/Norma and https://github.com/BaaRai/ARTEX-Pro.'
 [ "$(cat docs/a.md)" = "$expected" ] || fail "unexpected rewrite: $(cat docs/a.md)"
 grep -qF "https://github.com/BaaRai/ARTEX" CHANGELOG.md || fail "allowed file was rewritten"
 
-printf 'Read https://github.com/cbk914/ARTEX-Galactus for help.\n' > docs/b.md
+printf 'Read https://github.com/Gorebox-Networks/ARTEX-Galactus for help.\n' > docs/b.md
 bash scripts/check-fork-links.sh >/dev/null || fail "check failed on a clean tree"
+
+# Links to the fork's old owner are flagged and rewritten, unless marked.
+cat > docs/c.md <<'MD'
+git clone https://github.com/cbk914/ARTEX-Galactus.git
+image: ghcr.io/cbk914/artex-galactus-worker:v1
+v0.8.0-galactus.1 images: ghcr.io/cbk914/artex-galactus <!-- fork-links: old-owner -->
+MD
+git add -A
+out=$(bash scripts/check-fork-links.sh 2>&1) && fail "check passed with old-owner links: $out"
+for want in "docs/c.md:1:" "docs/c.md:2:"; do
+  grep -qF "$want" <<<"$out" || fail "missing $want in: $out"
+done
+grep -qF "docs/c.md:3:" <<<"$out" && fail "marked old-owner line was flagged: $out"
+bash scripts/check-fork-links.sh --fix >/dev/null || fail "--fix left old-owner links"
+expected='git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
+image: ghcr.io/gorebox-networks/artex-galactus-worker:v1
+v0.8.0-galactus.1 images: ghcr.io/cbk914/artex-galactus <!-- fork-links: old-owner -->'
+[ "$(cat docs/c.md)" = "$expected" ] || fail "unexpected old-owner rewrite: $(cat docs/c.md)"
 echo "check-fork-links: ok"

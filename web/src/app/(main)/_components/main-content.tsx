@@ -36,7 +36,7 @@ function isFullBleed(pathname: string) {
   return normalized.startsWith("/function/tasks/");
 }
 
-const RELEASES_URL = "https://github.com/cbk914/ARTEX-Galactus/releases";
+const RELEASES_URL = "https://github.com/Gorebox-Networks/ARTEX-Galactus/releases";
 const UPDATE_DISMISSED_KEY = "artex-update-dismissed";
 
 export function MainContent({ children }: { children: ReactNode }) {

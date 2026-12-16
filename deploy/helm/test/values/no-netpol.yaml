@@ -1,10 +1,10 @@
 # kind-like ranges, a per-image tag, existing claims, two DNS pod labels and
 # networkPolicy.enabled=false (the runner and task policies stay).
 images:
-  artex: {repository: ghcr.io/cbk914/artex-galactus, tag: "0.8.0"}
-  runner: {repository: ghcr.io/cbk914/artex-galactus-runner, tag: "0.8.0"}
-  worker: {repository: ghcr.io/cbk914/artex-galactus-worker, tag: "0.8.0"}
-  egressProxy: {repository: ghcr.io/cbk914/artex-galactus-egress-proxy, tag: "0.8.0"}
+  artex: {repository: ghcr.io/gorebox-networks/artex-galactus, tag: "0.8.0"}
+  runner: {repository: ghcr.io/gorebox-networks/artex-galactus-runner, tag: "0.8.0"}
+  worker: {repository: ghcr.io/gorebox-networks/artex-galactus-worker, tag: "0.8.0"}
+  egressProxy: {repository: ghcr.io/gorebox-networks/artex-galactus-egress-proxy, tag: "0.8.0"}
   pullPolicy: Never
 existingSecret: my-secret
 persistence:

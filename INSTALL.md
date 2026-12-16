@@ -29,7 +29,7 @@ add it later in the UI.
 ## Option 1: one-click script, recommended
 
 ```bash
-git clone https://github.com/cbk914/ARTEX-Galactus.git
+git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
 cd ARTEX-Galactus
 ./install.sh
 ```
@@ -47,7 +47,7 @@ docker compose logs artex | grep "Setup token"
 ## Option 2: Docker Compose manual
 
 ```bash
-git clone https://github.com/cbk914/ARTEX-Galactus.git
+git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
 cd ARTEX-Galactus
 cp .env.example .env            # set POSTGRES_PASSWORD, optionally an LLM key
 # set ARTEX_RUNNER_TOKEN too: Compose refuses to start while it is empty
@@ -120,10 +120,13 @@ not the console afterwards.
 
 - Prebuilt binaries and release archives: see [Installation](README.md#installation) options 3 and 5.
 - Build the binary from source: see option 4 in the same section.
-- Prebuilt GHCR images (`ghcr.io/cbk914/artex-galactus*`): published for each release tag of this
-  fork, when [Releases](https://github.com/cbk914/ARTEX-Galactus/releases) lists one; see
+- Prebuilt GHCR images (`ghcr.io/gorebox-networks/artex-galactus*`): published for each release tag of this
+  fork, when [Releases](https://github.com/Gorebox-Networks/ARTEX-Galactus/releases) lists one; see
   [Compose stack from the prebuilt image](README.md#compose-stack-from-the-prebuilt-image).
   Upstream's images do not contain this fork's changes.
+  The images of `v0.8.0-galactus.1` were published before the repository moved to
+  Gorebox-Networks and stay at `ghcr.io/cbk914/artex-galactus*` <!-- fork-links: old-owner -->;
+  for that tag, set the image names in `docker-compose.ghcr.yml` or the Helm values to that owner.
 
 ## Troubleshooting
 
@@ -220,9 +223,9 @@ does not reset an existing password.
 
 ### The GHCR image cannot be pulled
 
-Released `ghcr.io/cbk914/artex-galactus` images pull without GHCR credentials. A `denied` or
+Released `ghcr.io/gorebox-networks/artex-galactus` images pull without GHCR credentials. A `denied` or
 `manifest unknown` error means the tag is misspelled or this fork has not published it: set
-`ARTEX_IMAGE_TAG` to a tag listed under [Releases](https://github.com/cbk914/ARTEX-Galactus/releases)
+`ARTEX_IMAGE_TAG` to a tag listed under [Releases](https://github.com/Gorebox-Networks/ARTEX-Galactus/releases)
 (or `latest`), or use the checkout build in [Option 2](#option-2-docker-compose-manual).
 
 ## Update and back up

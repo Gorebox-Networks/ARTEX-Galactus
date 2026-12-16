@@ -9,7 +9,7 @@
 # with "No such image".
 #
 # Set POSTGRES_PASSWORD and ARTEX_IMAGE_TAG in .env. The images are this fork's
-# releases (https://github.com/cbk914/ARTEX-Galactus/releases); there is no
+# releases (https://github.com/Gorebox-Networks/ARTEX-Galactus/releases); there is no
 # default tag, so an upgrade is an explicit ARTEX_IMAGE_TAG edit, not an
 # implicit `pull` of a moving tag (ARTEX_IMAGE_TAG=latest floats). This file has
 # no Tor service: the panel runs in direct mode unless ARTEX_TOR_SOCKS_ADDR
@@ -44,7 +44,7 @@ services:
     restart: unless-stopped
 
   artex:
-    image: ghcr.io/cbk914/artex-galactus:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
+    image: ghcr.io/gorebox-networks/artex-galactus:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
     # Agent processes run as an unprivileged executor (-exec-uid): no setuid program
     # or file capability may raise them back to root.
     security_opt:
@@ -122,7 +122,7 @@ services:
     restart: unless-stopped
 
   artex-runner:
-    image: ghcr.io/cbk914/artex-galactus-runner:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
+    image: ghcr.io/gorebox-networks/artex-galactus-runner:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
     # The runner dials the engine socket (it is the one service that holds it)
     # and chowns each task's workspace and audit directories to the worker
     # (sandbox/docker.go), so it keeps CHOWN only, as the Helm runner does,
@@ -153,8 +153,8 @@ services:
     environment:
       DOCKER_SOCK: /var/run/docker.sock
       ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?Please set ARTEX_RUNNER_TOKEN in .env}
-      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/cbk914/artex-galactus-worker:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}}
-      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/cbk914/artex-galactus-egress-proxy:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}}
+      ARTEX_WORKER_IMAGE: ${ARTEX_WORKER_IMAGE:-ghcr.io/gorebox-networks/artex-galactus-worker:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}}
+      ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-ghcr.io/gorebox-networks/artex-galactus-egress-proxy:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}}
       # Extra operator bind mounts added to every worker (HOST:/mnt/extra/<subpath>[:ro], read-only, strictly under /mnt/extra outside /workspace); see .env.example.
       ARTEX_WORKER_EXTRA_BINDS: ${ARTEX_WORKER_EXTRA_BINDS:-}
       # Allowlist of host roots (comma-separated absolute paths) extra-bind sources
@@ -197,11 +197,11 @@ services:
   # Images the runner instantiates per task. They are pulled with
   # `docker compose -f docker-compose.ghcr.yml --profile build-only pull`.
   artex-worker:
-    image: ghcr.io/cbk914/artex-galactus-worker:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
+    image: ghcr.io/gorebox-networks/artex-galactus-worker:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
     profiles: ["build-only"]
 
   artex-egress-proxy:
-    image: ghcr.io/cbk914/artex-galactus-egress-proxy:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
+    image: ghcr.io/gorebox-networks/artex-galactus-egress-proxy:${ARTEX_IMAGE_TAG:?Set ARTEX_IMAGE_TAG in .env to a release tag}
     profiles: ["build-only"]
 
 networks:

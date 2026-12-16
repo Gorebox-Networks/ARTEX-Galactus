@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   sync:
-    if: github.repository == 'cbk914/ARTEX-Galactus'
+    if: github.repository == 'Gorebox-Networks/ARTEX-Galactus'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

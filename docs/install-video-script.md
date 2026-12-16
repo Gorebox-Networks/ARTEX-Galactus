@@ -31,7 +31,7 @@ script in the same pull request.
 ## Commands to record
 
 ```bash
-git clone https://github.com/cbk914/ARTEX-Galactus.git
+git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
 cd ARTEX-Galactus
 cp .env.example .env
 # edit .env: POSTGRES_PASSWORD=change-me-please, and after ARTEX_RUNNER_TOKEN= paste what

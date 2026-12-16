@@ -33,6 +33,7 @@ func newSession(opts agentcore.Options) *agentcore.Session {
 	if SandboxRequired() || !hasShellTool(opts.Tools) || hasTaskBrokerBash(opts.Tools) {
 		opts.DisableBackgroundTasks = true
 	}
+	opts.Hooks = wrapHookRefusalTracking(opts.Hooks)
 	return agentcore.NewSession(opts)
 }
 

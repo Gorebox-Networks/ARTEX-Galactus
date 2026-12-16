@@ -2995,5 +2995,11 @@
   "Failed to reset the breaker.": "重設熔斷器失敗。",
   "Reset breaker": "重設熔斷器",
   "Trap circuit breaker tripped": "陷阱熔斷器已觸發",
-  "Unable to sign out; please try again": "無法登出，請再試一次"
+  "Unable to sign out; please try again": "無法登出，請再試一次",
+  "Automated verification": "自動驗證",
+  "Copy report": "複製報告",
+  "Table of contents": "目錄",
+  "Back to top": "回到頂端",
+  "Could not load the report.": "無法載入報告。",
+  "Refresh failed. Showing the previous report.": "重新整理失敗。目前顯示的是先前載入的報告。"
 }

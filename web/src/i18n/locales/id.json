@@ -2995,5 +2995,11 @@
   "Failed to reset the breaker.": "Gagal mereset pemutus.",
   "Reset breaker": "Reset pemutus",
   "Trap circuit breaker tripped": "Pemutus sirkuit jebakan terpicu",
-  "Unable to sign out; please try again": "Tidak dapat keluar; silakan coba lagi"
+  "Unable to sign out; please try again": "Tidak dapat keluar; silakan coba lagi",
+  "Automated verification": "Verifikasi otomatis",
+  "Copy report": "Salin laporan",
+  "Table of contents": "Daftar isi",
+  "Back to top": "Kembali ke atas",
+  "Could not load the report.": "Laporan gagal dimuat.",
+  "Refresh failed. Showing the previous report.": "Gagal memuat ulang. Laporan sebelumnya tetap ditampilkan."
 }

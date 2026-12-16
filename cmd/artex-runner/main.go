@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -27,6 +28,25 @@ func envOr(k, def string) string {
 	return def
 }
 
+// parseWorkerMemoryMiB returns zero to use the Docker default when the
+// setting is empty or invalid. Only invalid values produce a warning.
+func parseWorkerMemoryMiB(v string) int64 {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		log.Printf("[runner] %s: ignoring %q (want an integer MiB value)", sandbox.EnvWorkerMemoryMiB, v)
+		return 0
+	}
+	if n < sandbox.MinWorkerMemoryMiB || n > sandbox.MaxWorkerMemoryMiB {
+		log.Printf("[runner] %s: %d MiB is out of range %d..%d MiB", sandbox.EnvWorkerMemoryMiB, n, sandbox.MinWorkerMemoryMiB, sandbox.MaxWorkerMemoryMiB)
+		return 0
+	}
+	return n
+}
+
 // parseDNSList splits ARTEX_TASK_DNS (comma, space, tab or newline separated
 // IPv4/IPv6 addresses) into the DockerConfig.TaskDNS slice. Invalid entries
 // are dropped with a warning rather than failing the runner: DNS placement
@@ -42,6 +62,62 @@ func parseDNSList(v string) []string {
 			log.Printf("[runner] ARTEX_TASK_DNS: ignoring invalid address %q", f)
 			continue
 		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func validExtraHostName(host string) bool {
+	if host == "" || len(host) > 253 || net.ParseIP(host) != nil {
+		return false
+	}
+	lower := strings.ToLower(host)
+	if lower == "artex" || lower == "artex-runner" || lower == "localhost" || strings.HasSuffix(lower, ".localhost") ||
+		strings.HasPrefix(lower, "artex-proxy-") || strings.HasPrefix(lower, "artex-egress-") ||
+		strings.HasPrefix(lower, "artex-worker-") || strings.HasPrefix(lower, "artex-mcp-") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validExtraHostAddress(address string) bool {
+	if address == "host-gateway" {
+		return true
+	}
+	addr, err := netip.ParseAddr(address)
+	return err == nil && addr.Zone() == "" && !sandbox.IsNeverAllowedIP(addr)
+}
+
+func parseExtraHosts(v, captureUpstream string) []string {
+	captureHost := ""
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(captureUpstream)); err == nil {
+		captureHost = strings.TrimSuffix(host, ".")
+	}
+	var out []string
+	seen := map[string]struct{}{}
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		host, address, ok := strings.Cut(f, ":")
+		if !ok || !validExtraHostName(host) || strings.EqualFold(host, captureHost) || !validExtraHostAddress(address) {
+			log.Printf("[runner] ARTEX_TASK_EXTRA_HOSTS: ignoring invalid or reserved entry %q", f)
+			continue
+		}
+		key := strings.ToLower(host)
+		if _, exists := seen[key]; exists {
+			log.Printf("[runner] ARTEX_TASK_EXTRA_HOSTS: ignoring duplicate hostname entry %q", f)
+			continue
+		}
+		seen[key] = struct{}{}
 		out = append(out, f)
 	}
 	return out
@@ -88,7 +164,20 @@ func buildBackend() (sandbox.Backend, error) {
 		if err := sandbox.ValidateRunnerInstance(instance); err != nil {
 			return nil, fmt.Errorf("invalid %s: %w", sandbox.EnvRunnerInstance, err)
 		}
-		log.Printf("[runner] backend=docker socket=%s instance=%q", sock, instance)
+		adbEndpoints, droppedADB := sandbox.ParseADBAllowEndpoints(os.Getenv("ARTEX_ADB_ENDPOINTS"))
+		if len(droppedADB) > 0 {
+			log.Printf("[runner] ignoring invalid ARTEX_ADB_ENDPOINTS entries: %s", strings.Join(droppedADB, ","))
+		}
+		adbSerial := strings.TrimSpace(os.Getenv(sandbox.EnvADBSerial))
+		if adbSerial != "" && !sandbox.ValidADBSerial(adbSerial) {
+			log.Printf("[runner] ignoring invalid %s: expected one device serial", sandbox.EnvADBSerial)
+			adbSerial = ""
+		}
+		if len(adbEndpoints) > 0 && adbSerial == "" {
+			log.Printf("[runner] %s is not set; ADB protocol traffic on configured endpoints will be refused", sandbox.EnvADBSerial)
+		}
+		captureUpstream := strings.TrimSpace(os.Getenv(sandbox.EnvCaptureUpstream))
+		log.Printf("[runner] backend=docker socket=%s instance=%q adb_endpoints=%d adb_serial=%t", sock, instance, len(adbEndpoints), adbSerial != "")
 		return sandbox.NewDockerBackend(sandbox.DockerConfig{
 			SocketPath:        sock,
 			MCPProfiles:       profiles,
@@ -105,10 +194,14 @@ func buildBackend() (sandbox.Backend, error) {
 			TaskDNS:           parseDNSList(os.Getenv("ARTEX_TASK_DNS")),
 			TorSocksAddr:      netroute.TorAddr(), // empty unless in Tor mode (netroute)
 			Instance:          instance,
+			TaskExtraHosts:    parseExtraHosts(os.Getenv("ARTEX_TASK_EXTRA_HOSTS"), captureUpstream),
 			WorkerKVM:         envBool("ARTEX_WORKER_KVM"),
 			WorkerKVMGID:      envInt("ARTEX_WORKER_KVM_GID"),
-			CaptureUpstream:   strings.TrimSpace(os.Getenv(sandbox.EnvCaptureUpstream)),
+			CaptureUpstream:   captureUpstream,
 			CaptureNet:        envOr(sandbox.EnvCaptureNet, sandbox.DefaultCaptureNet),
+			WorkerMemoryMiB:   parseWorkerMemoryMiB(os.Getenv(sandbox.EnvWorkerMemoryMiB)),
+			ADBAllowEndpoints: adbEndpoints,
+			ADBSerial:         adbSerial,
 		}), nil
 	case sandbox.BackendKubernetes:
 		if strings.TrimSpace(os.Getenv(sandbox.EnvRunnerInstance)) != "" {
@@ -131,10 +224,23 @@ func buildBackend() (sandbox.Backend, error) {
 	}
 }
 
-func main() {
+// runnerToken reads ARTEX_RUNNER_TOKEN. The runner does not start without a
+// token, nor with one that nothing expanded (sandbox.CheckRunnerToken).
+func runnerToken() (string, error) {
 	token := strings.TrimSpace(os.Getenv(sandbox.EnvRunnerToken))
 	if token == "" {
-		log.Fatalf("[runner] %s is required (refusing to start unauthenticated)", sandbox.EnvRunnerToken)
+		return "", fmt.Errorf("%s is required (refusing to start unauthenticated)", sandbox.EnvRunnerToken)
+	}
+	if err := sandbox.CheckRunnerToken(token); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func main() {
+	token, err := runnerToken()
+	if err != nil {
+		log.Fatalf("[runner] %v", err)
 	}
 	netroute.LogStartup("runner")
 	if err := netroute.Err(); err != nil {

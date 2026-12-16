@@ -98,6 +98,10 @@ func TestCookieStateChangeNeedsSameOrigin(t *testing.T) {
 		t.Errorf("legacy cookie only: status=%d, want 401", legacyRec.Code)
 	}
 
+	// Upstream reads the session from the bearer token only. This fork's
+	// browser session is the HttpOnly cookie, so extractToken does read it:
+	// the same-origin checks above are what keep a foreign page from using it.
+
 	// A long-lived session in a URL is not an accepted credential.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, csrfRequest("POST", "/api/mcp?token="+tok, "", map[string]string{"Origin": "https://evil.example"}))

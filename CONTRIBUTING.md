@@ -1,5 +1,7 @@
 # Contributing
 
+[Deutsch](CONTRIBUTING.de.md)
+
 ## First contribution
 
 - **Share feedback.** Check [open issues](https://github.com/cbk914/ARTEX-Galactus/issues) for the same problem or proposal and add any new details there. A problem that also occurs in upstream ARTEX, without this fork's changes, belongs in [the upstream issues](https://github.com/BaaRai/ARTEX/issues) <!-- fork-links: upstream -->; this fork picks up the fix through its daily upstream sync. For a new idea, explain what you were trying to do and what would make it easier.

@@ -43,3 +43,13 @@ func TestSessionJWTRejectsUnsupportedClaimsAndAlgorithms(t *testing.T) {
 		})
 	}
 }
+
+// jwtSubject returns the subject of tokenStr when it is a valid, non-expired
+// session token (parseSessionJWT), and "" otherwise.
+func jwtSubject(tokenStr string, key []byte) string {
+	claims, ok := parseSessionJWT(tokenStr, key)
+	if !ok {
+		return ""
+	}
+	return claims.Subject
+}

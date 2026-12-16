@@ -63,6 +63,7 @@ import type {
   InterceptRule,
   JudgeConfig,
   JudgeUsage,
+  LLMModelLimits,
   LLMPoolStatus,
   LLMProfile,
   LLMRecordDetail,
@@ -106,6 +107,7 @@ import type {
   TaskConstraint,
   TaskCredential,
   TaskCredentialInput,
+  TaskEgressGrant,
   TaskGoal,
   TaskLLMResolutions,
   TaskNode,
@@ -323,6 +325,64 @@ export type TaskEgressView = {
   entries_truncated: boolean;
 };
 
+// World model (jepa) view of a task: the panel-wide service status plus this task's counters,
+// calibration and latest surprises (newest first, at most 20). Always 200; mode "off" is the default.
+export type TaskJepaCounters = {
+  observed: number;
+  advised: number;
+  pruned_noop: number;
+  pruned_block: number;
+  surprises: number;
+  suppressed: number;
+};
+
+export type TaskJepaStatus = {
+  mode: string;
+  recording: boolean;
+  service: string;
+  last_error?: string;
+  failures: number;
+  model?: string;
+  trained: boolean;
+  timeout_ms: number;
+  transitions_written: number;
+  transitions_dropped: number;
+  exchanges_dropped: number;
+  totals: TaskJepaCounters;
+};
+
+export type TaskJepaCalibration = {
+  compared: number;
+  noop_hit: number;
+  noop_miss: number;
+  noop_false: number;
+  block_hit: number;
+  block_miss: number;
+  block_false: number;
+  uncertainty_sum: number;
+  surprise_sum: number;
+};
+
+export type TaskJepaSurprise = {
+  id: number;
+  created_at: string;
+  asset_id: number | null;
+  actor: string;
+  endpoint: string;
+  exchange_id: string;
+  code: string;
+  surprise: number;
+  uncertainty: number;
+  node_id: number | null;
+};
+
+export type TaskJepaView = {
+  status: TaskJepaStatus;
+  counters: TaskJepaCounters;
+  calibration: TaskJepaCalibration;
+  surprises: TaskJepaSurprise[];
+};
+
 export const api = {
   previewLLMPolicy: (input: LLMPolicyInput) => post<LLMCachePolicy>("/llm/policy", input),
   // Backend application version (injected via ldflags at release, default "dev").
@@ -533,7 +593,7 @@ export const api = {
       pct: number | null;
       by_type: { type: string; total: number; tested: number }[];
       // coverage ledger (absent when the feature is off): gaps = open items; an unexamined class is never clean
-      gaps?: { kind: string; surface?: string; risk_area: string }[];
+      gaps?: { kind: string; surface?: string; risk_area: string; vector?: string }[];
       completeness?: { complete: boolean; state: string; caveat: string };
       frontier?: CoverageFrontierReport;
     }>(`/tasks/${id}/coverage`),
@@ -595,9 +655,11 @@ export const api = {
     post<{ ok: boolean; enabled: boolean }>(`/tasks/${id}/intercept-rules/${ruleId}/toggle`, { enabled }),
 
   // Test scope list of this task (including scopes inherited from source tasks).
-  taskScope: (id: string) => get<{ scope: TaskScopeRow[] }>(`/tasks/${id}/scope`),
+  taskScope: (id: string) => get<{ scope: TaskScopeRow[]; egress: TaskEgressGrant[] }>(`/tasks/${id}/scope`),
   // Enforced sandbox egress allowlist + recent proxy decisions of this task (degraded reads stay 200).
   taskEgress: (id: string) => get<TaskEgressView>(`/tasks/${id}/egress`),
+  // World model status, counters, calibration and latest surprises of this task (read-only, always 200).
+  taskJepa: (id: string) => get<TaskJepaView>(`/tasks/${id}/jepa`),
   // Manually add one test scope row (kind=company/root_domain/subdomain/ip/cidr).
   addTaskScope: (id: string, kind: string, value: string, reason?: string) =>
     post<TaskScopeRow>(`/tasks/${id}/scope`, { kind, value, reason }),
@@ -1103,6 +1165,7 @@ export const api = {
       /** Inclusive RFC 3339 capture bounds. */
       since?: string;
       until?: string;
+      company?: number | null;
     } = {},
   ): Promise<TrafficHARExportMeta> => {
     if (MOCK) throw new Error(t("HAR export is not available in mock mode"));
@@ -1118,6 +1181,7 @@ export const api = {
     if (opts.respMax) qs.set("resp_max", opts.respMax);
     if (opts.since) qs.set("since", opts.since);
     if (opts.until) qs.set("until", opts.until);
+    if (opts.company) qs.set("company", String(opts.company));
     const suffix = qs.toString();
     const r = await apiFetch(`/traffic/export/har${suffix ? `?${suffix}` : ""}`);
     if (!r.ok) {
@@ -1329,6 +1393,7 @@ export const api = {
     custom_headers = "",
     max_tokens_field?: string, // ""=max_tokens | "max_completion_tokens"; omitted = the stored profile's choice
     affinity?: Pick<LLMProfile, "session_header_mode" | "session_recovery_mode" | "prompt_cache_key_mode">,
+    extra_body?: string, // JSON object merged into OpenAI Responses requests; omitted = use the stored profile's value
   ) =>
     // reply = the model's actual reply (truncated); the backend marks a profile that replies with nothing as failed
     post<{
@@ -1353,6 +1418,7 @@ export const api = {
       custom_headers,
       max_tokens_field,
       ...affinity,
+      extra_body,
     }),
   llmProfiles: () => get<{ profiles: LLMProfile[] }>("/llm/profiles").then((r) => arr(r.profiles)),
   saveLLMProfile: (p: {
@@ -1378,6 +1444,7 @@ export const api = {
     streaming?: boolean; // true (default) = streaming | false = non-streaming
     max_tokens?: number; // output cap per reply; 0 = not sent, the server default decides
     max_tokens_field?: string; // ""=max_tokens (default) | "max_completion_tokens" (openai format only)
+    extra_body?: string; // JSON object merged into top-level OpenAI Responses requests
     session_header_mode?: LLMProfile["session_header_mode"];
     session_recovery_mode?: LLMProfile["session_recovery_mode"];
     prompt_cache_key_mode?: LLMProfile["prompt_cache_key_mode"];
@@ -1397,7 +1464,7 @@ export const api = {
   llmRetryPolicy: () => get<LLMRetryPolicy>("/llm/retry-policy"),
   saveLLMRetryPolicy: (p: LLMRetryPolicy) => post<LLMRetryPolicy>("/llm/retry-policy", p),
   fetchLLMModels: (provider: string, base_url: string, api_key: string, proxy = "", profile_id?: number) =>
-    post<{ ok: boolean; error?: string; models?: string[] }>("/llm/models", {
+    post<{ ok: boolean; error?: string; models?: string[]; limits?: Record<string, LLMModelLimits> }>("/llm/models", {
       provider,
       base_url,
       api_key,

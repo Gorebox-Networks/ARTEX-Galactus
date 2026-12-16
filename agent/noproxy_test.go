@@ -94,7 +94,7 @@ func TestQuotaAwareHTTPClientBypassesProxy(t *testing.T) {
 	if !ok {
 		t.Fatalf("unexpected transport %T", client.Transport)
 	}
-	base, ok := transport.base.(*http.Transport)
+	base, ok := unwrapLLMTimeout(transport.base).(*http.Transport)
 	if !ok {
 		t.Fatalf("unexpected base transport %T", transport.base)
 	}
@@ -125,7 +125,7 @@ func TestQuotaAwareHTTPClientWithoutProxyIsDirect(t *testing.T) {
 		t.Fatalf("quotaAwareHTTPClient: %v", err)
 	}
 	transport := client.Transport.(quotaAwareTransport)
-	base := transport.base.(*http.Transport)
+	base := unwrapLLMTimeout(transport.base).(*http.Transport)
 	if base.Proxy != nil {
 		t.Error("an empty proxy must stay direct")
 	}
@@ -146,4 +146,13 @@ func TestFromEnvReadsNoProxy(t *testing.T) {
 	if os.Getenv("ARTEX_LLM_NO_PROXY") == "" {
 		t.Error("the environment must still hold the value")
 	}
+}
+
+// unwrapLLMTimeout returns the transport under upstream's header and idle
+// timeout wrapper, which now sits between the quota wrapper and the proxy.
+func unwrapLLMTimeout(rt http.RoundTripper) http.RoundTripper {
+	if t, ok := rt.(*llmTimeoutTransport); ok {
+		return t.base
+	}
+	return rt
 }

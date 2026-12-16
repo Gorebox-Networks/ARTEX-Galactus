@@ -3380,7 +3380,7 @@ function CreateTaskSheet({
               <Textarea
                 id="description"
                 className="min-h-32"
-                placeholder={t("Test target and background, e.g. test the example.com site")}
+                placeholder={t("Background and engagement notes")}
                 value={description}
                 onChange={(e) => dispatch({ type: "formFieldChanged", patch: { description: e.target.value } })}
               />
@@ -3422,7 +3422,9 @@ function CreateTaskSheet({
               <Textarea
                 id="goal"
                 className="min-h-32"
-                placeholder={t("What to achieve, e.g. gain admin panel access or server privileges")}
+                placeholder={t(
+                  "Target and desired result, e.g. find and document unauthorized access to user records on app.example.com",
+                )}
                 value={goal}
                 onChange={(e) => dispatch({ type: "formFieldChanged", patch: { goal: e.target.value } })}
               />
@@ -3663,6 +3665,7 @@ function CreateTaskSheet({
                       <NativeSelectOption value="web_api">{t("Web / API")}</NativeSelectOption>
                       <NativeSelectOption value="auth_access">{t("Auth & Access")}</NativeSelectOption>
                       <NativeSelectOption value="recon_surface">{t("Recon Surface")}</NativeSelectOption>
+                      <NativeSelectOption value="android_apk">{t("Android APK")}</NativeSelectOption>
                     </NativeSelect>
                     <p className="text-muted-foreground text-xs">
                       {t("Risk classes: {classes}", {

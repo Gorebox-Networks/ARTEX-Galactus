@@ -34,6 +34,10 @@ var allowed = []struct{ file, fragment, why string }{
 	{"", "return &http.Transport{}", "same fallback"},
 	{"", "netroute.", "routed"},
 	{"ghidra/client.go", "&http.Transport{Proxy: nil}", "same fallback"},
+	{"jepa/client.go", "tr := &http.Transport{", "its DialContext is netroute's, or a unix socket"},
+	{"jepa/client.go", "var d net.Dialer", "unix socket of the sidecar"},
+	{"cmd/artex-adb/main.go", "net.DialTimeout(\"tcp\", addr, 200*time.Millisecond)", "waits for the ADB broker it started on a local port"},
+	{"sandbox/adbproto.go", "net.DialTimeout(\"tcp\", proxyAddr, timeout)", "the task's own egress proxy, which applies scope and Tor"},
 }
 
 func TestNoDirectDialOutsideNetroute(t *testing.T) {

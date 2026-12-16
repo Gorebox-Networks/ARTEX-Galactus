@@ -81,7 +81,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		Title        string `json:"title"`
 		LLMProfileID *int64 `json:"llm_profile_id"`
 		TargetGate   bool   `json:"target_gate"` // approval gate for asset targets, opt-in
-		Turbo        *bool  `json:"turbo"`       // Turbo mode (default true when omitted)
+		Turbo        *bool  `json:"turbo"`       // Turbo mode (default false when omitted in this fork)
 	}
 	if !decodeConversationRequest(w, r, &req) {
 		return
@@ -118,7 +118,7 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("Title must be at most %d characters", maxConversationTitleRunes))
 		return
 	}
-	turbo := req.Turbo == nil || *req.Turbo
+	turbo := req.Turbo != nil && *req.Turbo
 	c, err := pg.CreateConversationWithOptions(req.AgentKey, title, req.LLMProfileID, req.TargetGate, turbo)
 	if err != nil {
 		writeErr(w, 500, err.Error())

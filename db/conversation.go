@@ -62,7 +62,7 @@ type Conversation struct {
 	// TargetGate is the per-conversation opt-in of the approval gate for asset
 	// targets (a chat has no task). false (default) = no gate.
 	TargetGate bool `json:"target_gate"`
-	// Turbo is the per-conversation Turbo mode (on by default): while on,
+	// Turbo is the per-conversation Turbo mode (off by default in this fork): while on,
 	// approval requests of the conversation are accepted automatically and
 	// recorded as decided by turbo. Block rules and human-only asks still apply.
 	Turbo bool `json:"turbo"`
@@ -96,9 +96,9 @@ func (d *DB) CreateConversation(agentKey, title string, llmProfileID *int64) (*C
 }
 
 // CreateConversationGated is CreateConversation with the target-gate opt-in set
-// at creation (Turbo defaults to true).
+// at creation (Turbo defaults to false in this fork).
 func (d *DB) CreateConversationGated(agentKey, title string, llmProfileID *int64, targetGate bool) (*Conversation, error) {
-	return d.CreateConversationWithOptions(agentKey, title, llmProfileID, targetGate, true)
+	return d.CreateConversationWithOptions(agentKey, title, llmProfileID, targetGate, false)
 }
 
 // CreateConversationWithOptions opens a new chat thread with explicit

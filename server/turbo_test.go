@@ -301,9 +301,10 @@ func TestNonTurboStillRequiresOperatorScopeApproval(t *testing.T) {
 func TestConversationTurboHTTPAndSpawnInheritance(t *testing.T) {
 	g := newGateServer(t)
 
-	// POST /api/conversations defaults turbo=true when omitted, honours explicit false.
+	// POST /api/conversations defaults turbo=false when omitted in this fork,
+	// and honours an explicit value.
 	code, body := g.do(t, "POST", "/api/conversations", `{"agent_key":"auto","title":"default turbo"}`)
-	if code != 200 || body["turbo"] != true {
+	if code != 200 || body["turbo"] != false {
 		t.Fatalf("POST conversation default: %d %v", code, body)
 	}
 	convID := int64(body["id"].(float64))

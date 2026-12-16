@@ -577,8 +577,9 @@ func TestMigrate0040ConversationTurbo(t *testing.T) {
 	if err := d.QueryRow(`SELECT turbo FROM conversations WHERE title='legacy pre-0040 chat'`).Scan(&legacyTurbo); err != nil {
 		t.Fatalf("read legacy conversation turbo: %v", err)
 	}
-	if !legacyTurbo {
-		t.Fatal("legacy conversation did not receive turbo=true default after 0040 migration")
+	// 0045 adds the column with DEFAULT true; the fork's 0047 turns it off again.
+	if legacyTurbo {
+		t.Fatal("legacy conversation still has turbo=true after the fork's 0047 migration")
 	}
 	if _, err := d.Exec(`INSERT INTO task_scope(task_id, kind, domain, source, approved_by_operator) VALUES ($1, 'subdomain', 'mig40.example.com', 'turbo', true)`, task.ID); err != nil {
 		t.Fatalf("insert source='turbo' after 0040: %v", err)

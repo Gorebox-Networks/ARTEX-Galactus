@@ -109,6 +109,10 @@ func TestIngestAndroidSurfacePG(t *testing.T) {
 		return n
 	}
 
+	// Other tests in this package can leave assets on the same hosts, so the
+	// out-of-scope checks below compare with the counts before ingestion.
+	outEndpointsBefore := count(`SELECT count(*) FROM assets WHERE type='endpoint' AND (url LIKE '%firebaseio%' OR url LIKE '%outside.example.org%')`)
+	outHostsBefore := count(`SELECT count(*) FROM assets WHERE domain IN ('firebaseio.com','outside.example.org')`)
 	first, res := call(tsx, "android_surface.json")
 	if res.IsError {
 		t.Fatalf("first ingestion failed: %s", res.Flatten())
@@ -134,11 +138,11 @@ func TestIngestAndroidSurfacePG(t *testing.T) {
 	if n := count(`SELECT count(*) FROM assets WHERE type='endpoint' AND method='UNKNOWN' AND url IN ('https://api.example.test/v1/orders','https://api.example.test/v1/login')`); n != 2 {
 		t.Fatalf("in-scope endpoint asset count = %d", n)
 	}
-	if n := count(`SELECT count(*) FROM assets WHERE type='endpoint' AND (url LIKE '%firebaseio%' OR url LIKE '%outside.example.org%')`); n != 0 {
-		t.Fatalf("out-of-scope/third-party endpoints became assets: %d", n)
+	if n := count(`SELECT count(*) FROM assets WHERE type='endpoint' AND (url LIKE '%firebaseio%' OR url LIKE '%outside.example.org%')`); n != outEndpointsBefore {
+		t.Fatalf("out-of-scope/third-party endpoints became assets: %d, %d before ingestion", n, outEndpointsBefore)
 	}
-	if n := count(`SELECT count(*) FROM assets WHERE domain IN ('firebaseio.com','outside.example.org')`); n != 0 {
-		t.Fatalf("out-of-scope hosts became assets: %d", n)
+	if n := count(`SELECT count(*) FROM assets WHERE domain IN ('firebaseio.com','outside.example.org')`); n != outHostsBefore {
+		t.Fatalf("out-of-scope hosts became assets: %d, %d before ingestion", n, outHostsBefore)
 	}
 	if n := count(`SELECT count(*) FROM task_scope WHERE task_id=$1 AND domain IN ('firebaseio.com','outside.example.org')`, task.ID); n != 0 {
 		t.Fatalf("out-of-scope hosts reached task_scope: %d", n)

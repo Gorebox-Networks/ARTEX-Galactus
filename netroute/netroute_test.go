@@ -179,8 +179,11 @@ func TestTorModeKeepsInternalDestinationsDirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The listener counts the connection before it answers, so reading the
+	// answer first keeps the count from racing the accept goroutine.
+	got := readAll(t, c)
 	c.Close()
-	if count() != 1 {
+	if got != "direct" || count() != 1 {
 		t.Fatal("loopback destination did not stay direct")
 	}
 	for host, want := range map[string]bool{

@@ -2037,6 +2037,8 @@ export interface SharedBrowserTab {
 export interface SharedBrowserStatus {
   enabled: boolean;
   running: boolean;
+  // True when the shared browser runs headed (ARTEX_BROWSER_HEADED plus DISPLAY).
+  headed: boolean;
   error?: string;
   tabs: SharedBrowserTab[];
   viewed: string;

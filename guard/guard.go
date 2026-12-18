@@ -220,8 +220,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 	rules := !g.targetOnly && g.interceptor != nil && g.interceptor.IsToolEnabled(ev.ToolName)
 	innerRules := !g.targetOnly && g.interceptor != nil && wrapped &&
 		(g.interceptor.IsToolEnabled(ev.ToolName) || g.interceptor.IsToolEnabled(innerTool))
-	// Persistence tools (custom tools, MCP servers, skills) always meet their built-in
-	// approval, in the target-only guard too; see intercept.MatchPersistence.
+	// Persistence tools and finding-status changes always meet their built-in
+	// human approval, in the target-only guard too and independently of the
+	// saved enabled-tools list.
 	persist := g.interceptor != nil && intercept.IsPersistenceTool(ev.ToolName)
 	innerPersist := g.interceptor != nil && wrapped && intercept.IsPersistenceTool(innerTool)
 	// The trap circuit breaker applies to every guard of the task, the planner's
@@ -231,7 +232,9 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 	breakerTool := g.interceptor != nil && taskID != "" && intercept.IsTrapBreakerTool(ev.ToolName)
 	trip, tripped := intercept.TrapBreakerState(taskID)
 	tripped = tripped && breakerTool
-	if !rules && !innerRules && !gated && !persist && !innerPersist && !tripped {
+	findingStatus := g.interceptor != nil && intercept.IsFindingStatusTool(ev.ToolName)
+	innerFindingStatus := g.interceptor != nil && wrapped && intercept.IsFindingStatusTool(innerTool)
+	if !rules && !innerRules && !gated && !persist && !innerPersist && !findingStatus && !innerFindingStatus && !tripped {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -243,12 +246,20 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string, d
 		dec, ok := g.interceptor.MatchPersistence(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)
 	}
+	if innerFindingStatus {
+		dec, ok := g.interceptor.MatchFindingStatusApproval(innerTool, innerInput)
+		d.consider(dec, innerTool, innerInput, ok)
+	}
 	if innerRules {
 		dec, ok := g.interceptor.Match(innerTool, innerInput)
 		d.consider(dec, innerTool, innerInput, ok)
 	}
 	if persist {
 		dec, ok := g.interceptor.MatchPersistence(ev.ToolName, ev.Input)
+		d.consider(dec, ev.ToolName, ev.Input, ok)
+	}
+	if findingStatus {
+		dec, ok := g.interceptor.MatchFindingStatusApproval(ev.ToolName, ev.Input)
 		d.consider(dec, ev.ToolName, ev.Input, ok)
 	}
 	if rules {

@@ -2822,6 +2822,7 @@
   "Agent driving: {agent}": "Agente al control: {agent}",
   "Reconnecting…": "Reconectando…",
   "The shared browser is turned off on this server (-shared-browser=false). Each agent run uses a private headless browser instead.": "El navegador compartido está desactivado en este servidor (-shared-browser=false). Cada ejecución del agente usa en su lugar un navegador headless privado.",
+  "This shared browser is running headless. Interactive logins that need a real browser (MFA, SSO, WebAuthn, anti-automation checks) may fail. Start ARTEX with -shared-browser-headed (env ARTEX_BROWSER_HEADED=true) and a DISPLAY/X server to use headed mode.": "Este navegador compartido se ejecuta en modo headless. Los inicios de sesión interactivos que necesitan un navegador real (MFA, SSO, WebAuthn, comprobaciones anti-automatización) pueden fallar. Inicia ARTEX con -shared-browser-headed (env ARTEX_BROWSER_HEADED=true) y un servidor DISPLAY/X para usar el modo con ventana.",
   "Human check on this page: {kind}. The agent's page actions wait until you deal with it.": "Verificación humana en esta página: {kind}. Las acciones del agente en la página esperan hasta que la resuelvas.",
   "Take over": "Tomar el control",
   "Forward": "Avanzar",
@@ -3001,5 +3002,12 @@
   "Failed to reset the breaker.": "No se pudo restablecer el disyuntor.",
   "Reset breaker": "Restablecer disyuntor",
   "Trap circuit breaker tripped": "Se ha disparado el disyuntor de trampas",
-  "Unable to sign out; please try again": "No se pudo cerrar la sesión; inténtalo de nuevo"
+  "Unable to sign out; please try again": "No se pudo cerrar la sesión; inténtalo de nuevo",
+  "Formatted": "Con formato",
+  "Recorded by {name}": "Registrado por {name}",
+  "Steps": "Pasos",
+  "Traffic IDs": "ID de tráfico",
+  "Fact IDs": "ID de hechos",
+  "View the full value in Raw.": "Consulta el valor completo en la vista sin formato.",
+  "PoE L{level}": "PoE N{level}"
 }

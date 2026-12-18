@@ -1065,6 +1065,12 @@ func warnProxyBypassesTor(raw string) {
 	if _, seen := torProxyWarned.LoadOrStore(u.Host, true); seen {
 		return
 	}
+	if strings.EqualFold(u.Host, netroute.TorAddr()) {
+		// The operator pointed the global proxy at the Tor SOCKS port
+		// itself: that is Tor, not a proxy that bypasses it.
+		log.Printf("[netroute] the global proxy %s is the Tor SOCKS endpoint: targets see a Tor exit", proxyWithoutCredentials(raw))
+		return
+	}
 	if netroute.Bypass(u.Hostname()) {
 		log.Printf("[netroute] the global proxy %s is internal and reached directly: in Tor mode it must send its own traffic through Tor, or targets see the real address", proxyWithoutCredentials(raw))
 	} else {

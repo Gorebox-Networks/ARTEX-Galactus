@@ -460,7 +460,8 @@ func TestComposeSandboxConfigBoundary(t *testing.T) {
 }
 
 func TestGHCRComposeLandlockSettings(t *testing.T) {
-	cfg := renderComposeFiles(t, []string{"../docker-compose.ghcr.yml"}, "ARTEX_LANDLOCK=required")
+	// The fork's GHCR file has no default image tag: ARTEX_IMAGE_TAG is required.
+	cfg := renderComposeFiles(t, []string{"../docker-compose.ghcr.yml"}, "ARTEX_LANDLOCK=required", "ARTEX_IMAGE_TAG=v0.0.0-test")
 	if got := cfg.Services["artex-runner"].Environment["ARTEX_LANDLOCK"]; got != "required" {
 		t.Fatalf("GHCR runner mode = %q, want required", got)
 	}

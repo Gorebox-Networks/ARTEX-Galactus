@@ -14,7 +14,11 @@ const transpile = (file) =>
   }).outputText;
 const output = transpile("src/lib/api.ts");
 // api.ts sends its requests through these two modules; they run for real.
-const helpers = { "@/lib/api-fetch": transpile("src/lib/api-fetch.ts"), "@/lib/auth": transpile("src/lib/auth.ts") };
+const helpers = {
+  "@/lib/api-fetch": transpile("src/lib/api-fetch.ts"),
+  "@/lib/auth": transpile("src/lib/auth.ts"),
+  "@/lib/chunked-upload": transpile("src/lib/chunked-upload.ts"),
+};
 const MiB = 1024 * 1024;
 
 function setup(mock = false, respond = () => ({ ok: true, json: async () => ({ attachments: [] }) })) {
@@ -54,9 +58,12 @@ function setup(mock = false, respond = () => ({ ok: true, json: async () => ({ a
       return respond(url, init);
     },
     Blob,
+    AbortController,
+    setTimeout,
+    clearTimeout,
   });
   vm.runInNewContext(output, sandbox(exports));
-  return { api: exports.api, requests, forms };
+  return { api: exports.api, chunked: loaded["@/lib/chunked-upload"], requests, forms };
 }
 
 for (const scope of ["task", "session", "staging"]) {
@@ -173,3 +180,15 @@ test("workspaceTail gives up when the server ignores the range and sends the who
   assert.equal(await s.api.workspaceTail("tasks/3/big.log", 4), null);
   assert.equal(body.cancelled, true);
 });
+
+function makeMockFile(name, bytes) {
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const blob = new Blob([buf]);
+  return {
+    name,
+    size: buf.byteLength,
+    slice(start, end) {
+      return blob.slice(start, end);
+    },
+  };
+}

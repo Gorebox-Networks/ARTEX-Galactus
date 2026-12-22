@@ -242,6 +242,11 @@ func run() int {
 	for _, p := range trusted {
 		trustedAddrs = append(trustedAddrs, p.String())
 	}
+	frameAncestors, err := server.ParseFrameAncestors(os.Getenv("ARTEX_FRAME_ANCESTORS"))
+	if err != nil {
+		slog.Error("[config] invalid ARTEX_FRAME_ANCESTORS", "err", err)
+		return 1
+	}
 
 	// NewManager resolves the DSN too, but does so internally. Calling
 	// PostgresDSN here is idempotent (no connection, no side effects) and lets
@@ -377,7 +382,7 @@ func run() int {
 		server.LogSandboxOffBanner()
 	}
 
-	serverOpts := []server.Option{server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithSharedBrowser(*sharedBrowser), server.WithSharedBrowserLockTimeout(*sharedBrowserLockTimeout), server.WithSharedBrowserHeaded(*sharedBrowserHeaded), server.WithSandbox(sandboxClient, sandboxCfg.Mode)}
+	serverOpts := []server.Option{server.WithSecretScrub(), server.WithTrustedProxies(trusted), server.WithFrameAncestors(frameAncestors), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithSharedBrowser(*sharedBrowser), server.WithSharedBrowserLockTimeout(*sharedBrowserLockTimeout), server.WithSharedBrowserHeaded(*sharedBrowserHeaded), server.WithSandbox(sandboxClient, sandboxCfg.Mode)}
 	var srv *server.Server
 	if brokerClient != nil {
 		srv, err = server.NewWithTaskSandboxBroker(ctx, mgr, skillDir, *dataDir, keyDir, brokerClient, serverOpts...)

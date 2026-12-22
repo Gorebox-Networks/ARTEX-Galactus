@@ -86,7 +86,7 @@ func TestQuotaAwareHTTPClientBypassesProxy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse proxy: %v", err)
 	}
-	client, err := quotaAwareHTTPClient(proxyURL.String(), "host.docker.internal", "", "")
+	client, err := (Config{Proxy: proxyURL.String(), NoProxy: "host.docker.internal"}).quotaAwareHTTPClient("")
 	if err != nil {
 		t.Fatalf("quotaAwareHTTPClient: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestQuotaAwareHTTPClientBypassesProxy(t *testing.T) {
 }
 
 func TestQuotaAwareHTTPClientWithoutProxyIsDirect(t *testing.T) {
-	client, err := quotaAwareHTTPClient("", "host.docker.internal", "", "")
+	client, err := (Config{NoProxy: "host.docker.internal"}).quotaAwareHTTPClient("")
 	if err != nil {
 		t.Fatalf("quotaAwareHTTPClient: %v", err)
 	}

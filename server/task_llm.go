@@ -831,6 +831,22 @@ func (s *Server) invalidateTaskAgents() {
 	s.taskAgentMu.Unlock()
 }
 
+type liveWireRuntime struct{ s *Server }
+
+func (r liveWireRuntime) Recorder() agent.WireRecorder {
+	if r.s == nil || r.s.m == nil || r.s.m.traffic == nil || !r.s.m.TrafficEnabled() {
+		return nil
+	}
+	return r.s.m.traffic
+}
+
+func (r liveWireRuntime) UpstreamProxy() string {
+	if r.s == nil || r.s.m == nil {
+		return ""
+	}
+	return r.s.m.GlobalProxy()
+}
+
 func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	s.taskAgentMu.Lock()
 	defer s.taskAgentMu.Unlock()
@@ -847,7 +863,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	if s.taskSandboxes != nil {
 		wk.SetTaskShellRunner(s.taskSandboxes)
 	}
-	wk.SetFindingRecorder(s.evidenceStore())
+	wk.SetFindingRecorder(s.taskFindingRecorder())
 	wk.SetTriageClient(s.triageClient()) // advisory dedup on report_finding (nil = off)
 	s.applyTriageThreshold()             // stored suppression threshold (cheap, idempotent)
 	wk.SetCompactionWindowResolver(workerRuntime.CompactionWindow)
@@ -858,6 +874,9 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	if s.m.traffic != nil {
 		wk.SetGateTraffic(s.m.traffic)
+		if s.m.TrafficEnabled() {
+			wk.SetWireRuntime(liveWireRuntime{s: s})
+		}
 	}
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetConstraintInject(s.constraintInjectWorker) // operation-constraint injection into the worker (configurable, on by default)
@@ -865,7 +884,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	if s.taskSandboxes != nil {
 		pl.SetTaskShellRunner(s.taskSandboxes)
 	}
-	pl.SetFindingRecorder(s.evidenceStore())
+	pl.SetFindingRecorder(s.taskFindingRecorder())
 	pl.SetTriageClient(s.triageClient()) // the planner registers findings too (wrap-up paths)
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
 	pl.SetNonStreaming(plannerRuntime.nonStreaming)
@@ -874,6 +893,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetKillWork(s.engine.KillWork)
 	pl.SetEgressDenials(s.taskEgressDenials)          // hosts the sandbox proxy refused, and which are approved since
 	pl.SetPassiveSignals(s.taskPassiveTrafficSignals) // zero-token passive leads from recorded traffic on declared scope hosts
+	pl.SetProxyStacks(s.taskProxyStacks)              // field-aware passive proxy-stack topology on declared scope assets
 	pl.SetSteerWork(s.engine.SteerWork)
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	pl.SetWebSearch(s.webSearchFor("planner"))
@@ -891,7 +911,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	if s.taskSandboxes != nil {
 		main.SetTaskShellRunner(s.taskSandboxes)
 	}
-	main.SetFindingRecorder(s.evidenceStore())
+	main.SetFindingRecorder(s.taskFindingRecorder())
 	main.SetCompactionWindowResolver(mainRuntime.CompactionWindow)
 	main.SetNonStreaming(mainRuntime.nonStreaming)
 	main.SetMaxTokens(mainRuntime.maxTokens)

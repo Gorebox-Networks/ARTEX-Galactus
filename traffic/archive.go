@@ -87,6 +87,7 @@ type ArchiveExchange struct {
 	RespHead       string  `json:"resp_head"`
 	RespBody       []byte  `json:"resp_body,omitempty"`
 	RespBlob       string  `json:"resp_blob,omitempty"`
+	TaskID         string  `json:"task_id,omitempty"`
 	Rewritten      bool    `json:"rewritten,omitempty"`
 	RewriteRuleIDs []int64 `json:"rewrite_rule_ids,omitempty"`
 }
@@ -156,7 +157,7 @@ func (t *Traffic) ExportHostsBudget(ctx context.Context, hosts []string, dir str
   SELECT e.*, b.id IS NOT NULL AS has_body,
     COALESCE(length(CAST(b.req_head AS BLOB)),0)+COALESCE(length(b.req_body),0)+COALESCE(length(CAST(b.resp_head AS BLOB)),0)+COALESCE(length(b.resp_body),0) AS body_bytes
   FROM exchanges e LEFT JOIN exchange_bodies b ON b.id=e.id WHERE e.id=?1)
-SELECT x.id,x.ts,x.host,x.method,x.url_template,x.url,x.status,x.content_type,x.req_len,x.resp_len,x.path,
+SELECT x.id,x.ts,x.host,x.method,x.url_template,x.url,x.status,x.content_type,x.req_len,x.resp_len,x.path,COALESCE(x.task_id,''),
   x.has_body, x.body_bytes, COALESCE(b.req_head,''), b.req_body, COALESCE(b.req_blob,''),
   COALESCE(b.resp_head,''), b.resp_body, COALESCE(b.resp_blob,''),
   (SELECT json_group_array(DISTINCT r.rule_id ORDER BY r.rule_id) FILTER (WHERE r.rule_id IS NOT NULL)
@@ -176,7 +177,7 @@ FROM x LEFT JOIN exchange_bodies b ON b.id=x.id AND x.body_bytes<=?2`)
 		var ruleIDs sql.NullString
 		remaining := maxSnapshotBytes - manifest.written
 		if err := exchange.QueryRowContext(ctx, id, remaining).Scan(&item.ID, &item.TS, &item.Host, &item.Method, &item.URLTemplate,
-			&item.URL, &item.Status, &item.ContentType, &item.ReqLen, &item.RespLen, &legacyPath,
+			&item.URL, &item.Status, &item.ContentType, &item.ReqLen, &item.RespLen, &legacyPath, &item.TaskID,
 			&hasBody, &bodyBytes, &item.ReqHead, &item.ReqBody, &item.ReqBlob,
 			&item.RespHead, &item.RespBody, &item.RespBlob, &ruleIDs); err != nil {
 			return 0, err
@@ -510,7 +511,9 @@ func splitLegacyArchiveHTTP(raw []byte) (string, []byte) {
 // Version 2 archives carry per-exchange rewritten + rewrite_rule_ids and
 // reconstruct minimal applied rows in exchange_rewrites (phase='archived',
 // outcome='applied', rule_snapshot=NULL) so RewriteInfo and the rewritten list
-// filter return the same provenance without inventing a rule snapshot.
+// filter return the same provenance without inventing a rule snapshot. An
+// archive entry without a recorded task_id stays unowned; the restoring task
+// is never inferred from host membership.
 func (t *Traffic) ImportArchive(dir string) (int64, error) {
 	return t.ImportArchiveContext(context.Background(), dir)
 }
@@ -614,9 +617,9 @@ func (t *Traffic) ImportArchiveBudget(ctx context.Context, dir string, maxSnapsh
 		if err := ctx.Err(); err != nil {
 			return imported, err
 		}
-		res, err := tx.Exec(`INSERT OR IGNORE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
-VALUES(?,?,?,?,?,?,?,?,?,?,'')`, item.ID, item.TS, item.Host, item.Method, item.URLTemplate,
-			item.URL, item.Status, item.ContentType, item.ReqLen, item.RespLen)
+		res, err := tx.Exec(`INSERT OR IGNORE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path,task_id)
+VALUES(?,?,?,?,?,?,?,?,?,?,'',?)`, item.ID, item.TS, item.Host, item.Method, item.URLTemplate,
+			item.URL, item.Status, item.ContentType, item.ReqLen, item.RespLen, item.TaskID)
 		if err != nil {
 			return imported, err
 		}

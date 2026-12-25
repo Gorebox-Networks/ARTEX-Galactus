@@ -38,14 +38,21 @@ func TestDockerRecoverAdoptsOnlyOwnInstance(t *testing.T) {
 		map[string]any{"Id": "acc-worker", "State": "running", "Labels": map[string]string{
 			LabelManagedBy: ManagedByRunner, LabelInstance: "acc", LabelTask: "8", LabelComponent: ComponentWorker}},
 	}
+	// Networks left without containers: each runner adopts only its own.
+	networks := []any{
+		map[string]any{"Id": "default-net", "Name": DefaultTaskNetPrefix + "21", "Labels": map[string]string{
+			LabelManagedBy: ManagedByRunner, LabelTask: "21"}},
+		map[string]any{"Id": "acc-net", "Name": DefaultTaskNetPrefix + "22", "Labels": map[string]string{
+			LabelManagedBy: ManagedByRunner, LabelInstance: "acc", LabelTask: "22"}},
+	}
 	for _, tc := range []struct {
 		instance    string
 		wantTasks   int
 		wantRemoved string
 		keep        []string
 	}{
-		{instance: "", wantTasks: 1, wantRemoved: "default-proxy", keep: []string{"acc-proxy", "acc-worker"}},
-		{instance: "acc", wantTasks: 2, wantRemoved: "acc-proxy", keep: []string{"default-proxy", "default-worker"}},
+		{instance: "", wantTasks: 2, wantRemoved: "default-proxy", keep: []string{"acc-proxy", "acc-worker", "acc-net"}},
+		{instance: "acc", wantTasks: 3, wantRemoved: "acc-proxy", keep: []string{"default-proxy", "default-worker", "default-net"}},
 	} {
 		t.Run("instance="+tc.instance, func(t *testing.T) {
 			root := t.TempDir()
@@ -56,6 +63,8 @@ func TestDockerRecoverAdoptsOnlyOwnInstance(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/containers/json":
 					_ = json.NewEncoder(w).Encode(containers)
+				case r.Method == http.MethodGet && r.URL.Path == "/networks":
+					_ = json.NewEncoder(w).Encode(networks)
 				case r.Method == http.MethodDelete:
 					mu.Lock()
 					removed = append(removed, r.URL.Path)
@@ -76,8 +85,8 @@ func TestDockerRecoverAdoptsOnlyOwnInstance(t *testing.T) {
 			}
 			for _, id := range tc.keep {
 				for _, tc := range b.tasks {
-					if tc.workerID == id || tc.proxyID == id {
-						t.Fatalf("adopted another instance's container %s", id)
+					if tc.workerID == id || tc.proxyID == id || tc.netName == id {
+						t.Fatalf("adopted another instance's resource %s", id)
 					}
 				}
 			}

@@ -811,8 +811,8 @@ func (s *Server) approver(r *http.Request) string {
 // extractToken prefers Authorization: Bearer for API clients, then the
 // server-owned HttpOnly browser session. URLs never carry session credentials.
 func extractToken(r *http.Request) string {
-	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-		return strings.TrimPrefix(h, "Bearer ")
+	if token := parseBearerToken(r.Header.Get("Authorization")); token != "" {
+		return token
 	}
 	if c, err := r.Cookie(browserSessionCookie); err == nil && c.Value != "" {
 		return c.Value
@@ -820,8 +820,20 @@ func extractToken(r *http.Request) string {
 	return ""
 }
 
+// parseBearerToken returns the token of a Bearer Authorization header, whose
+// scheme name is case-insensitive, or "" when the header is not one.
+func parseBearerToken(header string) string {
+	scheme, rest, ok := strings.Cut(strings.TrimSpace(header), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(rest)
+}
+
 func cookieAuthenticated(r *http.Request) bool {
-	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	// Same test as extractToken: a header it does not accept falls back to the
+	// cookie, so the request must still pass the same-origin check.
+	if parseBearerToken(r.Header.Get("Authorization")) != "" {
 		return false
 	}
 	c, err := r.Cookie(browserSessionCookie)
@@ -1079,9 +1091,8 @@ func (s *Server) authMigrate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "browser session migration requires a same-origin request")
 		return
 	}
-	h := r.Header.Get("Authorization")
-	token := strings.TrimPrefix(h, "Bearer ")
-	if !strings.HasPrefix(h, "Bearer ") {
+	token := parseBearerToken(r.Header.Get("Authorization"))
+	if token == "" {
 		writeErr(w, http.StatusUnauthorized, "legacy session is invalid or expired")
 		return
 	}

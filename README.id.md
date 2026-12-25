@@ -629,8 +629,8 @@ Membutuhkan Node.js >= 20.9 (Node 22 LTS disarankan; frontend memakai Next.js 16
 memeriksa versi Node di awal.
 
 ```bash
-cd web && npm ci && npm run build:static && cd ..
-cp -r web/out server/webui/dist
+cd web && pnpm install --frozen-lockfile && pnpm run build:static && cd ..
+rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
 CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ./start.sh
 ```
@@ -1131,8 +1131,8 @@ cp -r <extracted dir>/skills ./ && cp <extracted dir>/artex ./
 
 ```bash
 git pull
-cd web && npm ci && npm run build:static && cd ..
-cp -r web/out server/webui/dist
+cd web && pnpm install --frozen-lockfile && pnpm run build:static && cd ..
+rm -rf server/webui/dist && mkdir -p server/webui && cp -r web/out server/webui/dist
 CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 # restart ./start.sh
 ```
@@ -1146,11 +1146,11 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ```
 
 - Backend: `go run ./cmd/artex` (tanpa `-tags embedui`, frontend tidak ditanamkan)
-- Frontend: `cd web && npm run dev` (`/api` di-reverse-proxy ke backend, dengan hot reload)
+- Frontend: `cd web && pnpm run dev` (`/api` di-reverse-proxy ke backend, dengan hot reload)
 - Test: `go test ./...`
 - Reproduksi pemeriksaan CI cepat secara lokal: `./scripts/verify.sh` (tambahkan `--full` untuk `-race` dan build web statis; tambahkan `--security` untuk `govulncheck`)
 - Security scan: instal `govulncheck` dan jalankan `./scripts/verify.sh --security` (CI menjalankannya pada setiap push dan pull request)
-- Mock preview (tanpa backend): `cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
+- Mock preview (tanpa backend): `cd web && NEXT_PUBLIC_MOCK=1 pnpm run dev`
 
 ---
 

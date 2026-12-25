@@ -884,6 +884,10 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	if s.taskSandboxes != nil {
 		pl.SetTaskShellRunner(s.taskSandboxes)
 	}
+	// The planner's run budget bounds one planning round the same way the worker's
+	// bounds one intent: Planner.Plan turns it into MaxDuration (plus the round
+	// context deadline), so a stalled provider cannot hang a round forever.
+	pl.SetRunTimeout(time.Duration(s.agentRunSeconds("planner")) * time.Second)
 	pl.SetFindingRecorder(s.taskFindingRecorder())
 	pl.SetTriageClient(s.triageClient()) // the planner registers findings too (wrap-up paths)
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
@@ -903,6 +907,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	// resolver, so the Compactor must hook in here. The planner provider goes through task routing (§4: same model as the agent, resolved with the task's LLM chain); compaction uses Complete to generate the body in one shot.
 	compactor := agent.NewCompactor(plannerRuntime, "task-router")
 	compactor.SetMaxTokens(plannerRuntime.maxTokens) // a larger profile cap leaves room for thinking (#1413)
+	compactor.SetWindow(plannerRuntime.CompactionWindow)
 	pl.SetCompactor(compactor)
 	// RSI shadow mode: select evidence-backed lessons for this task. Off by
 	// default; shadow logs what would be shown, inject appends the block.
@@ -925,6 +930,21 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	}
 	s.taskAgents[t.ID] = bundle
 	return bundle
+}
+
+// resetTaskFrontierGate clears in-memory planner completeness-gate state for an
+// already cached task planner without constructing a bundle if none exists yet.
+func (s *Server) resetTaskFrontierGate(taskID string) {
+	n, err := strconv.ParseInt(taskID, 10, 64)
+	if err != nil || n <= 0 {
+		return
+	}
+	s.taskAgentMu.Lock()
+	bundle := s.taskAgents[taskID]
+	s.taskAgentMu.Unlock()
+	if bundle != nil && bundle.pl != nil {
+		bundle.pl.ResetFrontierGate(n)
+	}
 }
 
 func (s *Server) syncTaskLLMState(pt *db.Task) {

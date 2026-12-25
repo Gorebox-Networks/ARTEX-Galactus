@@ -3278,7 +3278,7 @@ function CreateTaskSheet({
         seedFirstIntent,
         planHeartbeatSeconds: heartbeatSec,
         coverageEnabled,
-        taskMode: taskMode === "coverage" ? "coverage" : undefined,
+        taskMode: taskMode === "goal" ? undefined : taskMode,
         coverageProfile: taskMode === "coverage" ? coverageProfile : undefined,
         targetGate: targetGateMode === "auto" ? undefined : targetGateMode === "on",
         turbo, // always sent explicitly because the server defaults omitted turbo to true
@@ -3398,7 +3398,7 @@ function CreateTaskSheet({
                   variant="outline"
                   size="sm"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading}
+                  disabled={creating || uploading}
                 >
                   {uploading ? <Loader2Icon className="animate-spin" /> : <PaperclipIcon />}
                   {t("Upload files")}
@@ -3641,12 +3641,20 @@ function CreateTaskSheet({
                     <NativeSelectOption value="coverage">
                       {t("Coverage (exhaust surface x risk frontier)")}
                     </NativeSelectOption>
+                    <NativeSelectOption value="ctf">{t("CTF / lab (isolated benchmark)")}</NativeSelectOption>
                   </NativeSelect>
                   <p className="text-muted-foreground text-xs">
                     {t(
                       "Goal mode finishes as soon as all goals are proven. Coverage mode builds a surface x risk frontier and keeps planning until every cell is verified, vulnerable, out of scope, or waived.",
                     )}
                   </p>
+                  {taskMode === "ctf" && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400">
+                      {t(
+                        "Only for isolated labs you own: the pacing rules that protect production targets are off for this task, the goal is used as typed, and no report is written automatically. Scope, network policy, credential handling and the sandbox still apply.",
+                      )}
+                    </p>
+                  )}
                 </div>
                 {taskMode === "coverage" && (
                   <div className="grid gap-2">
@@ -3717,7 +3725,7 @@ function CreateTaskSheet({
                   </div>
                   <p id="task-turbo-note" className="text-muted-foreground text-xs">
                     {t(
-                      "Off by default. While on, approval requests of this task are accepted automatically and recorded as Turbo decisions instead of waiting for an operator. Block rules, the target gate, sandbox egress and other network controls still apply. Approvals of persistent changes (custom tools, MCP servers, skills) and of commands a deny rule may match still wait for an operator. Editable mid-run from the task overview.",
+                      "On by default. While on, approval requests of this task are accepted automatically and recorded as Turbo decisions instead of waiting for an operator. Block rules, the target gate, sandbox egress and other network controls still apply. Approvals of persistent changes (custom tools, MCP servers, skills) and of commands a deny rule may match still wait for an operator. Editable mid-run from the task overview.",
                     )}
                   </p>
                 </div>

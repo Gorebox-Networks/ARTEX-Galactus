@@ -352,7 +352,7 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 		})
 	}
 
-	session := hooks.Begin(taskID, onPreempt)
+	session := hooks.Begin(taskID, RunInfoFrom(ctx).IntentID, onPreempt)
 	var finishOnce sync.Once
 	finish := func() string {
 		var digest string
@@ -364,6 +364,14 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 		return digest
 	}
 	defer finish()
+	if session.Command != nil {
+		var in struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(input, &in) == nil {
+			session.Command(in.Command)
+		}
+	}
 
 	callCtx := subCtx
 	callTC := tc
@@ -628,9 +636,12 @@ func RecordingProxyTaskURLFor(proxyURL, taskID string, paced bool) string {
 }
 
 // recordingProxyTaskID extracts the owning task id for traffic attribution from
-// ctx (RunInfo, TargetScope, SandboxRunInfo) or falls back to policy.TaskID.
+// ctx (TrafficTaskID, RunInfo, TargetScope, SandboxRunInfo) or falls back to policy.TaskID.
 func recordingProxyTaskID(ctx context.Context, policy *sandbox.EgressPolicy) string {
 	if ctx != nil {
+		if id := TrafficTaskIDFrom(ctx); id != "" {
+			return id
+		}
 		if ri := RunInfoFrom(ctx); ri.TaskID > 0 {
 			return strconv.FormatInt(ri.TaskID, 10)
 		}

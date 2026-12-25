@@ -132,6 +132,11 @@ func (s *Server) recoverRemoteArchiveJournalContext(ctx context.Context, name st
 	}
 	switch j.Operation {
 	case "upload":
+		// An active archive may have lost its commit reply. Let the archive
+		// worker or startup recovery resolve it before discarding either copy.
+		if item != nil && item.State == pgdb.Archiving {
+			return nil
+		}
 		if item == nil || item.ArchivePath != j.URI {
 			if err := s.archiveStore.Delete(ctx, j.URI); err != nil {
 				return err

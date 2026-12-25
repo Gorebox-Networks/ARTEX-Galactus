@@ -489,7 +489,8 @@ func TestComposeDocumentedOverlaysRender(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := renderComposeFiles(t, tc.files)
+			// The fork's GHCR file requires ARTEX_IMAGE_TAG; the other files ignore it.
+			cfg := renderComposeFiles(t, tc.files, "ARTEX_IMAGE_TAG=v0.0.0-test")
 			if _, ok := cfg.Services[tc.service]; !ok {
 				t.Fatalf("rendered compose has no %q service", tc.service)
 			}

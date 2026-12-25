@@ -18,7 +18,7 @@ ARTEX — инструмент автономного тестирования �
 
 **Не создавайте публичный issue для уязвимости безопасности.**
 
-Войдите в GitHub и используйте [приватную форму сообщения об уязвимости](https://github.com/BaaRai/ARTEX/security/advisories/new). Доступ к ней также можно получить на вкладке репозитория **Security and quality** в разделе **Advisories** → **Report a vulnerability**. Это единственный канал для сообщений.
+Войдите в GitHub и используйте [приватную форму сообщения об уязвимости](https://github.com/Gorebox-Networks/ARTEX-Galactus/security/advisories/new). Доступ к ней также можно получить на вкладке репозитория **Security and quality** в разделе **Advisories** → **Report a vulnerability**. Это единственный канал для сообщений.
 
 Пожалуйста, включите:
 - Описание уязвимости и ее ожидаемого влияния.

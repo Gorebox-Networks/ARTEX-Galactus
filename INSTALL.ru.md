@@ -23,8 +23,8 @@ ARTEX предназначен для самостоятельного хост�
 ## Вариант 1: скрипт в один клик (рекомендуется)
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
+cd ARTEX-Galactus
 ./install.sh
 ```
 
@@ -39,8 +39,8 @@ docker compose logs artex | grep "Setup token"
 ## Вариант 2: ручная установка через Docker Compose
 
 ```bash
-git clone https://github.com/BaaRai/ARTEX.git
-cd ARTEX
+git clone https://github.com/Gorebox-Networks/ARTEX-Galactus.git
+cd ARTEX-Galactus
 [ -f .env ] || cp .env.example .env   # обязательно задайте POSTGRES_PASSWORD и при необходимости ключ LLM
 # также задайте ARTEX_RUNNER_TOKEN: Compose откажется запускаться, пока переменная пуста
 # (openssl rand -hex 32)
@@ -200,7 +200,7 @@ docker compose logs artex | grep -i "setup token"
 
 ### Не удается скачать образ GHCR
 
-`ghcr.io/baarai/artex:0.7.1` скачивается без учетных данных GHCR. Ошибка `denied` означает опечатку в теге или тег, предшествующий первой публикации: задайте `ARTEX_IMAGE_TAG` опубликованным тегом (`0.7.1` или `latest`) или используйте сборку из чекаута из [Варианта 2](#вариант-2-ручная-установка-через-docker-compose).
+`ghcr.io/gorebox-networks/artex-galactus:0.7.1` скачивается без учетных данных GHCR. Ошибка `denied` означает опечатку в теге или тег, предшествующий первой публикации: задайте `ARTEX_IMAGE_TAG` опубликованным тегом (`0.7.1` или `latest`) или используйте сборку из чекаута из [Варианта 2](#вариант-2-ручная-установка-через-docker-compose).
 
 ## Обновление и резервное копирование
 

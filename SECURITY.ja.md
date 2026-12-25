@@ -18,7 +18,7 @@ ARTEX は自律型ペネトレーションテストツールです。セキュ�
 
 **セキュリティ脆弱性について公開 Issue を作成しないでください。**
 
-GitHub にサインインし、[非公開の脆弱性報告フォーム](https://github.com/BaaRai/ARTEX/security/advisories/new) を使用してください。リポジトリの **Security and quality** タブにある **Advisories** → **Report a vulnerability** からもアクセスできます。これが唯一の報告チャネルです。
+GitHub にサインインし、[非公開の脆弱性報告フォーム](https://github.com/Gorebox-Networks/ARTEX-Galactus/security/advisories/new) を使用してください。リポジトリの **Security and quality** タブにある **Advisories** → **Report a vulnerability** からもアクセスできます。これが唯一の報告チャネルです。
 
 以下の情報を含めてください：
 - 脆弱性の説明と想定される影響。

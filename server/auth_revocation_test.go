@@ -36,12 +36,12 @@ func TestBearerSessionRevocationReadFailureFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.sessionOK(token) {
+	if s.sessionOK(t.Context(), token) {
 		t.Fatal("session accepted when revocation store could not answer")
 	}
 	s.revocations = nil
 	s.revocationRequired = true
-	if s.sessionOK(token) {
+	if s.sessionOK(t.Context(), token) {
 		t.Fatal("session accepted without a required revocation store")
 	}
 }
@@ -93,7 +93,7 @@ func TestLoginReturnsBearerTokenWithoutSessionCookie(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Token == "" || !s.sessionOK(body.Token) {
+	if body.Token == "" || !s.sessionOK(t.Context(), body.Token) {
 		t.Fatalf("login returned no usable token: %q", body.Token)
 	}
 	if cookies := w.Result().Cookies(); len(cookies) != 0 {
@@ -109,7 +109,7 @@ func TestLogoutRevokesTheBearerToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.sessionOK(token) {
+	if !s.sessionOK(t.Context(), token) {
 		t.Fatal("a fresh session was refused")
 	}
 	anon := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
@@ -118,7 +118,7 @@ func TestLogoutRevokesTheBearerToken(t *testing.T) {
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("logout without a token: status=%d, want 401", w.Code)
 	}
-	if !s.sessionOK(token) {
+	if !s.sessionOK(t.Context(), token) {
 		t.Fatal("a refused logout revoked the session")
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
@@ -128,7 +128,7 @@ func TestLogoutRevokesTheBearerToken(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("logout status=%d body=%s", w.Code, w.Body.String())
 	}
-	if s.sessionOK(token) {
+	if s.sessionOK(t.Context(), token) {
 		t.Fatal("logout left the same token valid as a copied bearer")
 	}
 }

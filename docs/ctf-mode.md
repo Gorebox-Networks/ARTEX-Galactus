@@ -44,6 +44,24 @@ Without the reporter nobody binds traffic to a finding afterwards. A worker ther
 `traffic_refs` itself in `report_finding`, or the planner proves the goal with an observed
 fact tied to a recorded tool result. What counts as proof is the same as in the other modes.
 
+## Let the seed intent work alone first
+
+With `seed_first_intent`, the first asset batch or finding of the seed intent wakes the
+planner while the seed is still running. `bootstrap_grace_seconds` on `POST /api/tasks` (0 to
+600) holds that wake back for that many seconds, so that the seed can finish a direct solution
+before the planner starts other work. The end of the seed, the end of the window, an
+out-of-band callback or an operator hint ends the wait at once. Any other event that does not
+come from the writes of the seed also wakes the planner as usual. A finding made in the
+meantime is reported to the planner in its next round.
+
+The default is 0, no wait, in every mode and in `ctf` mode too: a seed that is stuck after its
+first write would keep the planner waiting. A value of 120 to 180 helps when the target is
+small and one worker can probably solve it alone. The window starts when a worker claims the
+seed intent, so a seed that runs again, for example after a pause or a restart, gets a new one.
+A run that starts with an operator's reply to the seed has none. The heartbeat
+(`plan_heartbeat_seconds`, at least 600 unless the server sets a lower floor) keeps running
+during the window and wakes the planner as usual.
+
 ## What stays
 
 Every security boundary applies as in the other modes: the task scope, the target gate and
@@ -53,3 +71,11 @@ masking of secrets, the login guard and the sandbox.
 Three other rules stay as well: the slow-down on a host that answers with rate limits
 (`ARTEX_TARGET_BACKOFF`), the pause of a task whose target is down, and the token, turn and
 time limits.
+
+## Several workers on one stuck objective
+
+`ctf` mode does not turn on the hypothesis tournament. On a lab with free worker slots,
+`"hypothesis_branches": 3` on `POST /api/tasks` lets three workers follow a stuck objective from
+different angles. The first one that proves it stops the others. A finding decides only with traffic
+bound to it, and nobody binds it afterwards in this mode, so it counts when the worker gave
+`traffic_refs`. See [OPS.md](OPS.md).

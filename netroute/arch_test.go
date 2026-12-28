@@ -13,7 +13,7 @@ import (
 // netroute. A new match fails the test: route it through netroute
 // (DialContext, LookupNetIP), or, when it can only reach something internal,
 // add it below with the reason.
-var directDial = regexp.MustCompile(`\(&net\.Dialer\{[^}]*\}\)\.DialContext|[^.\w]net\.Dial\(|net\.DialTimeout\(|tls\.DialWithDialer\(|tls\.Dial\(|net\.DefaultResolver\.|net\.DialUDP\(|net\.ListenPacket\(|var d net\.Dialer|d := &net\.Dialer|&http\.Transport\{`)
+var directDial = regexp.MustCompile(`\(&net\.Dialer\{[^}]*\}\)\.DialContext|[^.\w]net\.Dial\(|net\.DialTimeout\(|tls\.DialWithDialer\(|tls\.Dial\(|net\.DefaultResolver\.|net\.DialUDP\(|net\.ListenPacket\(|var d net\.Dialer|d := &net\.Dialer|&http\.Transport\{|\.NewBuildableClient\(`)
 
 // allowed lists file and line fragments that are not outside connections.
 var allowed = []struct{ file, fragment, why string }{
@@ -36,6 +36,7 @@ var allowed = []struct{ file, fragment, why string }{
 	{"ghidra/client.go", "&http.Transport{Proxy: nil}", "same fallback"},
 	{"jepa/client.go", "tr := &http.Transport{", "its DialContext is netroute's, or a unix socket"},
 	{"telemetry/telemetry.go", "t := &http.Transport{", "its DialContext is netroute's (tor mode only)"},
+	{"archivestore/s3.go", "awshttp.NewBuildableClient()", "its DialContext is netroute's, set on the next lines"},
 	{"jepa/client.go", "var d net.Dialer", "unix socket of the sidecar"},
 	{"cmd/artex-adb/main.go", "net.DialTimeout(\"tcp\", addr, 200*time.Millisecond)", "waits for the ADB broker it started on a local port"},
 	{"sandbox/adbproto.go", "net.DialTimeout(\"tcp\", proxyAddr, timeout)", "the task's own egress proxy, which applies scope and Tor"},

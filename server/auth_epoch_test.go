@@ -66,7 +66,7 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 		authVersionKey: fmt.Sprintf("test.password_version.%d", stamp),
 	}
 	t.Cleanup(func() {
-		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, s.authHashKey, s.authVersionKey)
+		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key IN ($1, $2, $3, $4)`, s.authHashKey, s.authVersionKey, s.legacyRefusedKey(), s.legacyCutoffKey())
 	})
 	defer clearArtexPassword(t, m)()
 
@@ -83,7 +83,7 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &issued); err != nil || issued.Token == "" {
 		t.Fatalf("init token: %v body=%s", err, w.Body.String())
 	}
-	if !s.sessionOK(issued.Token) {
+	if !s.sessionOK(t.Context(), issued.Token) {
 		t.Fatal("token from init was rejected")
 	}
 
@@ -94,7 +94,7 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("change status=%d body=%s", w.Code, w.Body.String())
 	}
-	if s.sessionOK(issued.Token) {
+	if s.sessionOK(t.Context(), issued.Token) {
 		t.Fatal("token from before the password change is still accepted")
 	}
 
@@ -109,7 +109,7 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &logged); err != nil || logged.Token == "" {
 		t.Fatalf("login token: %v body=%s", err, w.Body.String())
 	}
-	if !s.sessionOK(logged.Token) {
+	if !s.sessionOK(t.Context(), logged.Token) {
 		t.Fatal("replacement token was rejected")
 	}
 	// The browser session is a cookie, so a foreign page can make the browser
@@ -123,7 +123,7 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("foreign cookie password change: status=%d want 403 body=%s", w.Code, w.Body.String())
 	}
-	if !s.sessionOK(logged.Token) {
+	if !s.sessionOK(t.Context(), logged.Token) {
 		t.Fatal("foreign cookie request revoked the session")
 	}
 
@@ -149,7 +149,7 @@ func TestChangePasswordRevokesOldTokenAndKeepsItWhenSaveFails(t *testing.T) {
 	if s.pwdVersion.Load() != before {
 		t.Fatalf("version moved from %d to %d after a failed save", before, s.pwdVersion.Load())
 	}
-	if !s.sessionOK(logged.Token) {
+	if !s.sessionOK(t.Context(), logged.Token) {
 		t.Fatal("a failed save revoked the current token")
 	}
 	w = httptest.NewRecorder()
@@ -178,7 +178,7 @@ func TestUnreadablePasswordVersionRejectsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.applyPasswordVersion(1)
-	if !s.sessionOK(tok) {
+	if !s.sessionOK(t.Context(), tok) {
 		t.Fatal("token was rejected before the read failed")
 	}
 	if err := m.pg.Close(); err != nil {
@@ -188,7 +188,7 @@ func TestUnreadablePasswordVersionRejectsSessions(t *testing.T) {
 	if s.pwdState.Load() != pwdUnreadable {
 		t.Fatalf("state=%d want unreadable", s.pwdState.Load())
 	}
-	if s.sessionOK(tok) {
+	if s.sessionOK(t.Context(), tok) {
 		t.Fatal("accepted a token while the password version was unreadable")
 	}
 	w := httptest.NewRecorder()
@@ -217,7 +217,7 @@ func TestLoginRereadsPasswordVersionWhenUnreadable(t *testing.T) {
 		authVersionKey: fmt.Sprintf("test.password_version.%d", stamp),
 	}
 	t.Cleanup(func() {
-		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, s.authHashKey, s.authVersionKey)
+		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key IN ($1, $2, $3, $4)`, s.authHashKey, s.authVersionKey, s.legacyRefusedKey(), s.legacyCutoffKey())
 	})
 	defer clearArtexPassword(t, m)()
 	s.setupToken = "setup-ok"
@@ -260,7 +260,7 @@ func TestLoginRereadsPasswordVersionWhenUnreadable(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &logged); err != nil || logged.Token == "" {
 		t.Fatalf("login token: %v body=%s", err, w.Body.String())
 	}
-	if !s.sessionOK(logged.Token) {
+	if !s.sessionOK(t.Context(), logged.Token) {
 		t.Fatal("token from the healed login was rejected")
 	}
 }
@@ -285,14 +285,14 @@ func TestAbsentPasswordVersionKeepsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.sessionOK(tok) {
+	if !s.sessionOK(t.Context(), tok) {
 		t.Fatal("a token was rejected when no password version is stored")
 	}
 }
 
 func TestStreamLogsStopsWhenPasswordVersionChanges(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
-	s := &Server{jwtKey: key}
+	s := &Server{ctx: t.Context(), jwtKey: key}
 	s.applyPasswordVersion(1)
 	tok, err := signJWTVersion(key, 1)
 	if err != nil {

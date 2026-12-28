@@ -56,6 +56,10 @@ func workspacePathAllowed(realRoot, path string) bool {
 var wsBeforeIOHook func()    // test-only path-swap hook between validation and descriptor I/O
 var wsBeforeWriteHook func() // test-only path-swap hook for write handlers
 
+// Test-only path-swap hooks between pinning the workspace root and the write or
+// the removal inside it.
+var wsBeforeWriteOpenHook, wsBeforeDeleteRemoveHook func()
+
 func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
 	cp, err := resolveWithinRoot(s.m.dir, rel, true)
 	if err != nil {
@@ -221,7 +225,11 @@ func (s *Server) wsList(w http.ResponseWriter, r *http.Request) {
 		if out[i].Dir != out[j].Dir {
 			return out[i].Dir
 		}
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+		li, lj := strings.ToLower(out[i].Name), strings.ToLower(out[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return out[i].Name < out[j].Name
 	})
 	writeJSON(w, 200, map[string]any{"path": s.wsRel(abs), "entries": out})
 }
@@ -410,6 +418,9 @@ func deleteWorkspaceResolved(cp confinedPath) error {
 	defer root.Close()
 	if rel == "." {
 		return errPathEscape
+	}
+	if wsBeforeDeleteRemoveHook != nil {
+		wsBeforeDeleteRemoveHook()
 	}
 	return root.RemoveAll(rel)
 }

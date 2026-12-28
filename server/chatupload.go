@@ -38,6 +38,10 @@ const (
 	maxUploadConcurrency     = 16
 )
 
+// Test-only path-swap hooks: after the upload directory is pinned, and before each
+// file is saved into it.
+var chatAfterPinHook, chatBeforeSaveHook func()
+
 // acquireUploadSlot limits all multipart upload parsers in this server process.
 // The old chat-specific setting remains an alias for existing deployments.
 func (s *Server) acquireUploadSlot() bool {
@@ -194,6 +198,9 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer uploadDir.Close()
+	if chatAfterPinHook != nil {
+		chatAfterPinHook()
+	}
 	var savedNames []string
 	var savedMetadataIDs []string
 	committed := false
@@ -284,6 +291,9 @@ func (s *Server) chatUpload(w http.ResponseWriter, r *http.Request) {
 		mode := os.FileMode(0o644)
 		if taskScoped && s.taskSandboxes != nil {
 			mode = 0o600
+		}
+		if chatBeforeSaveHook != nil {
+			chatBeforeSaveHook()
 		}
 		savedName, digest, err := saveChatUploadWithDigestMode(uploadDir, hdr, name, r.Context(), mode)
 		if err != nil {

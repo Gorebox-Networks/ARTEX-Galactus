@@ -26,6 +26,8 @@ import (
 	tmtypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+
+	"github.com/Autumn-27/artex/netroute"
 )
 
 type Config struct {
@@ -110,6 +112,9 @@ func New(c Config) (*Store, error) {
 	// Load shared AWS settings (including custom CAs) for both credential modes.
 	httpClient := awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
 		t.ResponseHeaderTimeout = 60 * time.Second
+		// In Tor mode an outside bucket is reached through Tor, an internal one
+		// directly (netroute.Bypass). The SDK's own dialer would ignore the mode.
+		t.DialContext = netroute.DialContext(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
 	})
 	options := []func(*awsconfig.LoadOptions) error{
 		awsconfig.WithRegion(c.Region), awsconfig.WithHTTPClient(httpClient),

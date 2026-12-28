@@ -22,6 +22,8 @@ type RunInfo struct {
 	IntentID      int64  // worker's intent node; 0 for planner/mainagent/chat
 	SessionID     string // chat conversation id; empty for task runs
 	Interactive   bool   // human main-agent turn; requires a live controller lease when task execution is paused or terminal
+	AgentKey      string // server-owned agent key for chat/orchestration runs (e.g. "auto", "reporter")
+	Triggered     bool   // true when started by an automatic trigger rather than manual operator chat
 }
 
 // explorationID reads a store's exploration id, tolerating a nil store (planner and

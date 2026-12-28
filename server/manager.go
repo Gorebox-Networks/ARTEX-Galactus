@@ -84,6 +84,8 @@ type Task struct {
 	Guard                *guard.Guard           `json:"-"`
 	TargetGuard          *guard.Guard           `json:"-"` // planner and main-agent hooks: target gate only
 	notify               chan struct{}
+	seedGrace            atomic.Pointer[seedGrace] // window of the last seed run, open or closed
+	branches             atomic.Pointer[int]       // hypothesis_branches of the launch options once read, -1 = not set
 	lifecycleMu          sync.RWMutex
 	// lifecycleGen counts lifecycle commits (updateLifecycle calls). The
 	// planner gate reads the persisted task row outside taskStateMu, then
@@ -200,6 +202,20 @@ func (t *Task) lifecycleSnapshot() taskLifecycleState {
 	t.lifecycleMu.RLock()
 	defer t.lifecycleMu.RUnlock()
 	return t.lifecycleSnapshotLocked()
+}
+
+// goalSnapshot and setGoal read and replace the goal under lifecycleMu: a
+// retarget changes it while other requests list and search the tasks.
+func (t *Task) goalSnapshot() string {
+	t.lifecycleMu.RLock()
+	defer t.lifecycleMu.RUnlock()
+	return t.Goal
+}
+
+func (t *Task) setGoal(goal string) {
+	t.lifecycleMu.Lock()
+	defer t.lifecycleMu.Unlock()
+	t.Goal = goal
 }
 
 func (t *Task) lifecycleSnapshotLocked() taskLifecycleState {
@@ -672,7 +688,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	m.interceptor.SetUpstreamProxyCheck(func() bool { return m.ProxyAddr() != "" })
 	m.interceptor.SetToolProxyCheck(m.toolUsesProxy)
 	// The platform's own endpoints need no target approval.
-	m.interceptor.SetDerivedExemptions(m.targetGateEndpoints)
+	m.interceptor.SetDerivedExemptionsContext(m.targetGateEndpointsContext)
 	// Platform endpoints exempt only for worker commands (e.g. configured ADB
 	// device endpoints), never for direct panel connections or task_scope.
 	m.interceptor.SetWorkerCommandExemptions(m.workerCommandGateEndpoints)
@@ -743,6 +759,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			// made by the task egress policy.
 			agent.SetSandboxRecordingProxy(tr.ProxyAddr(), tr.PinUpstream)
 			agent.SetRecordingProxyTaskURL(tr.TaskProxyURL)
+			agent.SetRecordingProxyPanelURL(tr.PanelProxyURL)
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -758,6 +775,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		m.traffic.BashLoopGuard().SetCaptureEnabled(m.trafficOn)
 		m.traffic.SetTaskLogins(taskLogins(pg))
 		m.traffic.SetRelaxedTasks(m.ctfTask)
+		m.traffic.SetPolicyStart(m.constraintPolicyStart)
 	}
 	m.initOOB()
 	// LLM recording switch (off by default). The recorder reads this flag on every call.
@@ -781,7 +799,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
 		m.webSearchProxy = v
 	}
-	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
+	m.enrich = enrich.New(m.assets, m.PanelProxyAddr, 4)
 	// Panel-side asset probes are agent-triggered: while the sandbox is required,
 	// they leave through the task's sandbox egress policy, as WebFetch and custom
 	// HTTP tools do, instead of the recording proxy that has no destination check.
@@ -806,6 +824,13 @@ func (m *Manager) TrafficEnabled() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.trafficOn
+}
+
+func (m *Manager) constraintPolicyStart(taskID string) pgdb.ConstraintPolicySnapshot {
+	if task, ok := m.Task(taskID); ok && task.Store != nil {
+		return task.Store.ConstraintStartSnapshot()
+	}
+	return pgdb.ConstraintPolicySnapshot{}
 }
 
 // SetTrafficEnabled persists and applies the traffic-capture toggle. Callers must
@@ -1230,6 +1255,20 @@ func warnProxyBypassesTor(raw string) {
 	}
 }
 
+// PanelProxyAddr returns the proxy URL for internal loopback panel callers
+// (such as asset enrichment and standalone chat agents): the authenticated
+// recording proxy URL while capture is on, otherwise the configured global
+// egress proxy (or ""). Never persist or return this URL in API responses or
+// prompts because it carries internal loopback authentication credentials.
+func (m *Manager) PanelProxyAddr() string {
+	if m.traffic != nil && m.TrafficEnabled() {
+		return m.traffic.PanelProxyURL()
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.globalProxy
+}
+
 // toolUsesProxy reports whether a custom tool's own configuration sends its
 // traffic through a proxy. That call cannot enforce an approved IP, so the
 // target gate treats its pins as name-only. A recording-proxy tool is also
@@ -1415,6 +1454,9 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.traffic != nil {
+		if agent.SandboxProxyHop(m.traffic.ProxyAddr()) != "" {
+			agent.SetSandboxRecordingProxy("", nil)
+		}
 		m.traffic.Close()
 	}
 	return m.pg.Close()
@@ -1502,10 +1544,16 @@ var searchBackendEndpoints = map[string]string{
 // proxy, the global egress proxy, the search proxy and each profile's proxy).
 // It is read on every gated call, so the exemptions follow the configuration.
 func (m *Manager) targetGateEndpoints() []string {
+	return m.targetGateEndpointsContext(context.Background())
+}
+
+func (m *Manager) targetGateEndpointsContext(ctx context.Context) []string {
 	var out []string
-	profiles, _ := m.pg.ListProfiles()
-	for _, p := range profiles {
-		out = append(out, p.BaseURL, p.Proxy)
+	if m.pg != nil {
+		profiles, _ := m.pg.ListProfilesContext(ctx)
+		for _, p := range profiles {
+			out = append(out, p.BaseURL, p.Proxy)
+		}
 	}
 	on, backend, _, _, _, searchProxy := m.WebSearch()
 	if on {
@@ -2521,6 +2569,7 @@ func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, file
 }
 
 func (m *Manager) forgetTask(id string, numericID int64) {
+	agent.DropRaceBatches(numericID)
 	m.mu.Lock()
 	delete(m.tasks, id)
 	for _, task := range m.tasks {
@@ -2878,8 +2927,10 @@ func (m *Manager) List() []*Task {
 }
 
 // Notify signals that the asset/exploration graph changed (debounced consumer
-// wakes the planner). Non-blocking.
+// wakes the planner). Non-blocking. The change may be an intent that is open again, so
+// it also wakes the idle workers.
 func (t *Task) Notify() {
+	t.Store.WakeWorkers()
 	select {
 	case t.notify <- struct{}{}:
 	default:
@@ -2909,10 +2960,16 @@ func (t *Task) NotifyDoneWithResult(intentID, resultActivityID int64) {
 // NotifyFinding records that a worker reported a finding on intentID (summary),
 // then wakes the planner — so the round spells out which intent found what.
 func (t *Task) NotifyFinding(intentID int64, summary string) {
+	t.queueFinding(intentID, summary)
+	t.Notify()
+}
+
+// queueFinding is NotifyFinding without the wake: the next round, whatever wakes it,
+// is told about the finding.
+func (t *Task) queueFinding(intentID int64, summary string) {
 	t.trigMu.Lock()
 	t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: "finding", IntentID: intentID, Detail: summary})
 	t.trigMu.Unlock()
-	t.Notify()
 }
 
 // NotifyOOB records that an asynchronous out-of-band DNSLog callback arrived
@@ -2925,6 +2982,7 @@ func (t *Task) NotifyOOB(intentID int64, detail string) {
 	t.trigMu.Lock()
 	t.pendingTriggers = append(t.pendingTriggers, agent.TriggerEvent{Kind: "oob_callback", IntentID: intentID, Detail: detail})
 	t.trigMu.Unlock()
+	t.endSeedGrace()
 	t.Notify()
 }
 
@@ -2999,6 +3057,9 @@ func (t *Task) NotifyGoal(texts []string) {
 // new hint folded into the graph overview.
 // One call → one trigger event (a batched add_hint counts as one, not one per hint).
 func (t *Task) NotifyHint(origin string, texts []string) {
+	if origin == "human" && len(texts) > 0 {
+		t.endSeedGrace()
+	}
 	t.notifyHint(origin, texts, false)
 }
 

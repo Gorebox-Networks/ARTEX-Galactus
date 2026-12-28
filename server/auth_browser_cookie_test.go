@@ -28,12 +28,12 @@ func TestSessionRevocationReadFailureFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.sessionOK(token) {
+	if s.sessionOK(t.Context(), token) {
 		t.Fatal("session accepted when revocation store could not answer")
 	}
 	s.revocations = nil
 	s.revocationRequired = true
-	if s.sessionOK(token) {
+	if s.sessionOK(t.Context(), token) {
 		t.Fatal("session accepted without a required revocation store")
 	}
 }
@@ -124,7 +124,7 @@ func TestBrowserLoginIssuesServerCookieWithoutTokenBody(t *testing.T) {
 				t.Fatalf("cookies=%v, want one %s", cookies, browserSessionCookie)
 			}
 			c := cookies[0]
-			if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Secure != tc.secure || c.MaxAge != int(jwtTTL/time.Second) || !s.sessionOK(c.Value) {
+			if !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Secure != tc.secure || c.MaxAge != int(jwtTTL/time.Second) || !s.sessionOK(t.Context(), c.Value) {
 				t.Fatalf("cookie flags or session invalid: HttpOnly=%v SameSite=%v Secure=%v MaxAge=%d", c.HttpOnly, c.SameSite, c.Secure, c.MaxAge)
 			}
 		})
@@ -140,8 +140,8 @@ func TestBrowserLoginIssuesServerCookieWithoutTokenBody(t *testing.T) {
 	var body struct {
 		Token string `json:"token"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || !s.sessionOK(body.Token) || len(w.Result().Cookies()) != 0 {
-		t.Fatalf("API login status=%d token-valid=%v cookies=%v err=%v", w.Code, s.sessionOK(body.Token), w.Result().Cookies(), err)
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || !s.sessionOK(t.Context(), body.Token) || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("API login status=%d token-valid=%v cookies=%v err=%v", w.Code, s.sessionOK(t.Context(), body.Token), w.Result().Cookies(), err)
 	}
 }
 
@@ -158,7 +158,7 @@ func TestBrowserSessionUpgradeLogoutAndLocalStreamCORS(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"authenticated":true`) {
 		t.Fatalf("session status=%d body=%s", w.Code, w.Body.String())
 	}
-	if cookies := w.Result().Cookies(); len(cookies) != 2 || cookies[0].Name != browserSessionCookie || !cookies[0].HttpOnly || !s.sessionOK(cookies[0].Value) || cookies[1].Name != legacyBrowserCookie || cookies[1].MaxAge != -1 || s.sessionOK(token) {
+	if cookies := w.Result().Cookies(); len(cookies) != 2 || cookies[0].Name != browserSessionCookie || !cookies[0].HttpOnly || !s.sessionOK(t.Context(), cookies[0].Value) || cookies[1].Name != legacyBrowserCookie || cookies[1].MaxAge != -1 || s.sessionOK(t.Context(), token) {
 		t.Fatalf("legacy cookie was not upgraded: %v", cookies)
 	}
 	legacyBearer, err := signJWT(s.jwtKey)
@@ -176,7 +176,7 @@ func TestBrowserSessionUpgradeLogoutAndLocalStreamCORS(t *testing.T) {
 		t.Fatalf("migration status=%d cookies=%v body=%s", w.Code, cookies, w.Body.String())
 	}
 	migratedToken := cookies[0].Value
-	if migratedToken == legacyBearer || s.sessionOK(legacyBearer) || !s.sessionOK(migratedToken) {
+	if migratedToken == legacyBearer || s.sessionOK(t.Context(), legacyBearer) || !s.sessionOK(t.Context(), migratedToken) {
 		t.Fatal("migration reused the legacy bearer or failed to revoke it")
 	}
 	oldClaims, oldValid := parseSessionClaims(legacyBearer, s.jwtKey)
@@ -211,7 +211,7 @@ func TestBrowserSessionUpgradeLogoutAndLocalStreamCORS(t *testing.T) {
 	if cookies := w.Result().Cookies(); w.Code != 200 || len(cookies) != 1 || cookies[0].MaxAge != -1 || !cookies[0].HttpOnly {
 		t.Fatalf("logout status=%d cookies=%v", w.Code, cookies)
 	}
-	if s.sessionOK(migratedToken) {
+	if s.sessionOK(t.Context(), migratedToken) {
 		t.Fatal("logout left the same token valid as a copied bearer")
 	}
 
@@ -263,13 +263,13 @@ func TestBrowserMigrationRequiresDurableRevocationBeforeCookie(t *testing.T) {
 	request.Header.Set("Origin", "http://localhost:8787")
 	w := httptest.NewRecorder()
 	s.authMigrate(w, request)
-	if w.Code != http.StatusServiceUnavailable || len(w.Result().Cookies()) != 0 || !s.sessionOK(legacy) {
+	if w.Code != http.StatusServiceUnavailable || len(w.Result().Cookies()) != 0 || !s.sessionOK(t.Context(), legacy) {
 		t.Fatalf("failed revocation issued a cookie or invalidated the old session: status=%d", w.Code)
 	}
 	store.revokeErr = nil
 	w = httptest.NewRecorder()
 	s.authMigrate(w, request)
-	if cookies := w.Result().Cookies(); w.Code != http.StatusOK || len(cookies) != 1 || cookies[0].Value == legacy || !s.sessionOK(cookies[0].Value) || s.sessionOK(legacy) {
+	if cookies := w.Result().Cookies(); w.Code != http.StatusOK || len(cookies) != 1 || cookies[0].Value == legacy || !s.sessionOK(t.Context(), cookies[0].Value) || s.sessionOK(t.Context(), legacy) {
 		t.Fatalf("retry did not rotate the legacy session: status=%d cookies=%v", w.Code, cookies)
 	}
 }
@@ -288,14 +288,14 @@ func TestLegacyBrowserCookieRequiresDurableRevocation(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	s.authSession(w, r)
-	if w.Code != http.StatusServiceUnavailable || len(w.Result().Cookies()) != 0 || !s.sessionOK(legacy) {
+	if w.Code != http.StatusServiceUnavailable || len(w.Result().Cookies()) != 0 || !s.sessionOK(t.Context(), legacy) {
 		t.Fatalf("failed revocation issued a session: status=%d cookies=%v", w.Code, w.Result().Cookies())
 	}
 	store.revokeErr = nil
 	w = httptest.NewRecorder()
 	s.authSession(w, r)
 	cookies := w.Result().Cookies()
-	if w.Code != http.StatusOK || len(cookies) != 2 || cookies[0].Name != browserSessionCookie || !cookies[0].HttpOnly || cookies[0].Value == legacy || !s.sessionOK(cookies[0].Value) || cookies[1].Name != legacyBrowserCookie || cookies[1].MaxAge != -1 || s.sessionOK(legacy) {
+	if w.Code != http.StatusOK || len(cookies) != 2 || cookies[0].Name != browserSessionCookie || !cookies[0].HttpOnly || cookies[0].Value == legacy || !s.sessionOK(t.Context(), cookies[0].Value) || cookies[1].Name != legacyBrowserCookie || cookies[1].MaxAge != -1 || s.sessionOK(t.Context(), legacy) {
 		t.Fatalf("legacy cookie was not retired: status=%d cookies=%v", w.Code, cookies)
 	}
 }
@@ -316,7 +316,7 @@ func TestBrowserSessionRetiresSeparateLegacyCookie(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.authSession(w, r)
 	cookies := w.Result().Cookies()
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"authenticated":true`) || len(cookies) != 1 || cookies[0].Name != legacyBrowserCookie || cookies[0].MaxAge != -1 || !s.sessionOK(current) || s.sessionOK(legacy) {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"authenticated":true`) || len(cookies) != 1 || cookies[0].Name != legacyBrowserCookie || cookies[0].MaxAge != -1 || !s.sessionOK(t.Context(), current) || s.sessionOK(t.Context(), legacy) {
 		t.Fatalf("separate legacy cookie was not retired: status=%d cookies=%v", w.Code, cookies)
 	}
 }
@@ -338,7 +338,7 @@ func TestBrowserLogoutRevokesBothCookieTokens(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.authLogout(w, r)
 	cookies := w.Result().Cookies()
-	if w.Code != http.StatusOK || len(cookies) != 2 || cookies[0].Name != browserSessionCookie || cookies[0].MaxAge != -1 || cookies[1].Name != legacyBrowserCookie || cookies[1].MaxAge != -1 || s.sessionOK(current) || s.sessionOK(legacy) {
+	if w.Code != http.StatusOK || len(cookies) != 2 || cookies[0].Name != browserSessionCookie || cookies[0].MaxAge != -1 || cookies[1].Name != legacyBrowserCookie || cookies[1].MaxAge != -1 || s.sessionOK(t.Context(), current) || s.sessionOK(t.Context(), legacy) {
 		t.Fatalf("logout did not retire both tokens: status=%d cookies=%v", w.Code, cookies)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -29,30 +28,15 @@ func totalMigrations(t *testing.T) int {
 	return n
 }
 
+// latestMigrationVersion is the version a fresh or upgraded database ends at.
+// After lastNumberedMigration it is the execution order, not the file's number.
 func latestMigrationVersion(t *testing.T) int {
 	t.Helper()
-	entries, err := fs.ReadDir(migrationsFS(), ".")
+	plan, err := loadMigrations(migrationsFS())
 	if err != nil {
 		t.Fatal(err)
 	}
-	latest := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		m := migrationNameRE.FindStringSubmatch(e.Name())
-		if m == nil {
-			t.Fatalf("migration %q does not follow NNNN_slug.sql", e.Name())
-		}
-		v, err := strconv.Atoi(m[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if v > latest {
-			latest = v
-		}
-	}
-	return latest
+	return plan[len(plan)-1].version
 }
 
 func TestCampaignNetworkRulesMigrationPreservesPriorData(t *testing.T) {

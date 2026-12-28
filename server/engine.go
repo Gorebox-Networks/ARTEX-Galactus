@@ -92,6 +92,7 @@ type Engine struct {
 	sandboxDataDir    string
 	m                 *Manager
 	debounce          time.Duration
+	idlePoll          time.Duration // see workerIdlePoll
 
 	bc *Broadcaster // live activity pub/sub (SSE)
 
@@ -180,6 +181,7 @@ type Engine struct {
 	coordStarted sync.Map // taskID -> ownership token of the live deadline coordinator (deduplicated across Run/reload)
 	budgets      sync.Map // taskID -> *agent.BudgetLedger, run budget meter (nil = no budget configured; see engine_budget.go)
 	hostBudgets  sync.Map // taskID -> *agent.HostBudget, spend and yield per target host (target_ban.go)
+	puctSignals  sync.Map // taskID -> []db.PuctSignal of the last planning round (puct.go)
 
 	// Profile pricing snapshot for live cost-budget metering (see engine_budget.go).
 	priceCacheMu     sync.Mutex
@@ -207,6 +209,11 @@ type Engine struct {
 	// frontierGateReset clears in-memory planner completeness-gate state for a
 	// cached task planner without building a bundle when none exists yet.
 	frontierGateReset func(taskID string)
+	// stallEscalation returns the context of a worker run, on the escalation LLM profile
+	// when the last intents of the task led nowhere (wired by the server, nil = never).
+	stallEscalation func(ctx context.Context, t *Task, intent *db.Node) context.Context
+	// plannerEscalation does the same for a planning round of planner.
+	plannerEscalation func(ctx context.Context, t *Task, planner *agent.Planner) context.Context
 }
 
 type taskRuntime struct {
@@ -220,6 +227,8 @@ type workExecution struct {
 	cancel context.CancelCauseFunc
 	done   chan error
 	action string // user action: pause | cancel
+
+	repairs *agent.PocRepairs // nil when repair contexts are off
 }
 
 // nextPlannerRound returns the next planner round number for a task (1-based).
@@ -493,6 +502,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.coordStarted.Delete(taskID)
 	e.budgets.Delete(taskID)
 	e.hostBudgets.Delete(taskID)
+	e.puctSignals.Delete(taskID)
 	e.clearPendingCost(taskID)
 	e.clearUnpricedWarnings(taskID)
 	e.timeoutMu.Delete(taskID)
@@ -704,7 +714,7 @@ func (e *Engine) notifyActivity(taskID string) {
 
 func NewEngine(m *Manager) *Engine {
 	enableLocalKillSubreaper()
-	e := &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
+	e := &Engine{m: m, debounce: 800 * time.Millisecond, idlePoll: workerIdlePoll, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{}, warnBox: map[int64][]string{},
 		runtimes: map[string]*taskRuntime{}}
@@ -955,6 +965,9 @@ func isWritebackTool(name string) bool {
 // AuthMatrix, verify_sqli, verify_timing, oob_probe, and RawHTTP desync_probe / waf_differential) because switching to
 // them is itself an angle pivot. An exempted call leaves the warning queued.
 func warningAppliesToTool(msg, name string, input []byte) bool {
+	if inner, _, ok := intercept.UnwrapExtraTool(name, input); ok && intercept.DeferrableBuiltin(inner) {
+		name = inner
+	}
 	if isWritebackTool(name) {
 		return false
 	}
@@ -1377,7 +1390,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	}
 	e.touch(t.ID)
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
-	runTaskRoutine(rt, func(loopCtx context.Context) { e.claimSweepLoop(loopCtx, t) })
+	runTaskRoutine(rt, func(loopCtx context.Context) { e.claimSweepLoop(loopCtx, t, db.IntentClaimHeartbeatInterval) })
 	for i := range workers {
 		name := fmt.Sprintf("work#%d", i+1)
 		runTaskRoutine(rt, func(loopCtx context.Context) { e.workerLoop(loopCtx, t, name) })
@@ -1892,7 +1905,18 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
 		pctx := e.withTaskSandbox(e.budgetRoundCtx(e.plannerGateContext(ectx, t, intercept.DefaultTargetWaitBound), t.ID, ledger, false), t.ID)
 		pctx = e.withHostSignals(pctx, t)
+		if e.plannerEscalation != nil {
+			pctx = e.plannerEscalation(pctx, t, planner)
+		}
 		resets := t.planResets.Load()
+		if e.openTournament(pctx, t) {
+			emit = func(r db.Activity) {
+				e.emitActivity(t, r)
+				if r.Kind == "tool_result" && r.Tool == "prove_goal" {
+					e.settleTournaments(t) // a goal met with what a branch found ends the others at once
+				}
+			}
+		}
 		e.BeginLLMCall(t.ID)
 		met, _, err := planner.Plan(pctx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, t.TargetGuard.Hooks(), emit)
 		e.EndLLMCall(t.ID)
@@ -1993,8 +2017,11 @@ func staleHeartbeat(tick, lastRoundEnd time.Time) bool {
 // heartbeat within db.IntentClaimTTL: the claiming worker crashed or its process
 // is gone) to the frontier, where the worker loops re-claim them. The startup
 // reset alone would miss a claim that was still live when this process started.
-func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
-	ticker := time.NewTicker(db.IntentClaimHeartbeatInterval)
+//
+// It also settles the tournaments of the task: a proof can come from outside a branch,
+// when the reporter or an operator binds traffic later.
+func (e *Engine) claimSweepLoop(ctx context.Context, t *Task, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -2006,6 +2033,9 @@ func (e *Engine) claimSweepLoop(ctx context.Context, t *Task) {
 			return
 		}
 		n, err := t.Store.ResetRunningIntents()
+		if e.tournamentBranches(ctx, t) > 0 {
+			e.settleTournaments(t)
+		}
 		e.decInflight(t.ID)
 		if err != nil {
 			log.Printf("[engine] task %s expired-claim sweep failed: %v", t.ID, err)
@@ -2081,12 +2111,40 @@ func startClaimHeartbeat(store *db.ExplorationStore, interval time.Duration, lab
 	return func() { close(quit); <-done }
 }
 
+// workerIdlePoll bounds the wait of an idle worker. Some work comes without a signal,
+// for example from another instance on the same database or from an expired claim.
+const workerIdlePoll = 2 * time.Second
+
+// waitForWork blocks an idle worker until there may be work again: after a signal on
+// wake, when a scheduled intent is due, or at the latest after e.idlePoll. began is the
+// start of the claim attempt that found nothing.
+func (e *Engine) waitForWork(ctx context.Context, store *db.ExplorationStore, began time.Time, wake <-chan struct{}) (done bool) {
+	wait, _ := store.NextIntentDue(time.Since(began), e.idlePoll)
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return true
+	case <-wake:
+	case <-timer.C:
+	}
+	return false
+}
+
 func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
+		}
+		// Resolving the agents below reads their rows from the database, which an idle task must
+		// not do on every tick. The checks after it stay: the state can change during that read.
+		if !e.IsDeleting(t.ID) && (e.IsPaused(t.ID) || isTerminalStatus(e.m.TaskStatus(t.ID))) {
+			if sleepCtx(ctx, 1000*time.Millisecond) {
+				return
+			}
+			continue
 		}
 		_, worker := e.snapshotFor(t)
 		if worker == nil {
@@ -2125,9 +2183,11 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 		if !e.beginTaskOperation(t.ID) {
 			return
 		}
+		// Both before the claim: what happens while it looks must not be lost.
+		began, wake := time.Now(), t.Store.IntentWake()
 		claimed := e.runWorkerStep(ctx, t, name, worker)
 		e.decInflight(t.ID)
-		if !claimed && sleepCtx(ctx, 800*time.Millisecond) {
+		if !claimed && e.waitForWork(ctx, t.Store, began, wake) {
 			return
 		}
 	}
@@ -2265,6 +2325,15 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	e.registerWorkForTask(t.ID, intent.ID, workCancel)
 	stopHeartbeat := startClaimHeartbeat(t.Store, db.IntentClaimHeartbeatInterval, name, intent.ID, token, claimedAt, workCancel)
+	if intent.Origin == db.OriginTournament {
+		// Before the run: another branch may have won between the claim and the
+		// registration above, or before a restart. After it: the mark of a lost branch.
+		e.settleTournaments(t)
+		defer e.settleTournaments(t)
+	}
+	if e.stallEscalation != nil {
+		workCtx = e.stallEscalation(workCtx, t, intent)
+	}
 	// wrap the guard hooks so steer_work can inject a mid-run course-correction
 	// for THIS intent (drained before the worker's next tool call).
 	iid := intent.ID
@@ -2277,7 +2346,8 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	workCtx = intercept.WithTaskContext(workCtx, t.ID, label, taskEmit)
 	workCtx = intercept.WithTargetScope(workCtx, t.targetScope(intercept.DefaultTargetWaitBound))
 	workCtx = e.m.withJepaAdvisor(workCtx, t.ID)
-	workCtx = e.withTaskSandbox(workCtx, t.ID)
+	workCtx = e.withPocRepairs(workCtx, iid)
+	workCtx = agent.WithTaskLifetime(e.withTaskSandbox(workCtx, t.ID), ectx)
 	if t.ctf() {
 		workCtx = agent.WithCTFMode(workCtx)
 	}
@@ -2290,13 +2360,31 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	// min(intent budget, task remaining above the wrap-up reserve).
 	workCtx, meter := e.budgetIntent(workCtx, t.ID, ledger)
 	workCtx, chargeHosts := e.meterHosts(workCtx, t.ID, intent.ID, meter)
+	notifyFinding := t.NotifyFinding
+	if intent.Origin == db.OriginTournament {
+		notifyFinding = func(intentID int64, summary string) {
+			e.settleTournaments(t)
+			t.NotifyFinding(intentID, summary)
+		}
+	}
 	if intent.Origin == "seed" {
+		var window time.Duration
+		if !hasChatMessage { // a reply of the operator ends the wait like a hint
+			window = seedGraceLeft(ctx, t, claimedAt)
+		}
+		// The close at the end also covers the endings below that wake nobody, such
+		// as a pause: a held wake is not lost.
+		grace := newSeedGrace(window, t.Notify)
+		t.seedGrace.Store(grace)
+		defer grace.close()
 		var seedOnce sync.Once
 		workCtx = agent.WithSeedWriteNotify(workCtx, func() {
-			seedOnce.Do(func() {
-				t.Notify()
-			})
+			seedOnce.Do(grace.notify)
 		})
+		notifyFinding = func(intentID int64, summary string) {
+			t.queueFinding(intentID, summary)
+			grace.notify()
+		}
 		if capDur := agent.SeedIntentBudget(t.lifecycleSnapshot().TimeoutSeconds, worker.RunTimeout()); capDur > 0 {
 			workCtx = agent.WithSeedBudgetCap(workCtx, capDur)
 		}
@@ -2332,9 +2420,9 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		lastResultActivityID.Store(0)
 		var attemptWrote agent.WriteCounts
 		if hasChatMessage {
-			reason, attemptWrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding, requestID, message)
+			reason, attemptWrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFinding, requestID, message)
 		} else {
-			reason, attemptWrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, t.NotifyFinding)
+			reason, attemptWrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich, notifyFinding)
 		}
 		wrote.Facts += attemptWrote.Facts
 		wrote.Assets += attemptWrote.Assets
@@ -2414,6 +2502,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	if errors.Is(err, agent.ErrSweepLoopDetected) || errors.Is(workCause, agent.ErrSweepLoopDetected) {
 		if t.turbo.Load() {
+			e.recordPuct(t, name, intent, token, "exhausted")
 			if perr := t.Store.SettleIntentClaim(intent.ID, token, "exhausted"); perr != nil {
 				log.Printf("[worker %s] task %s intent #%d failed to exhaust after sweep loop: %v", name, t.ID, intent.ID, perr)
 				return true
@@ -2444,6 +2533,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	if errors.Is(err, agent.ErrPollLoopDetected) || errors.Is(workCause, agent.ErrPollLoopDetected) {
 		if t.turbo.Load() {
+			e.recordPuct(t, name, intent, token, "exhausted")
 			if perr := t.Store.SettleIntentClaim(intent.ID, token, "exhausted"); perr != nil {
 				log.Printf("[worker %s] task %s intent #%d failed to exhaust after poll loop: %v", name, t.ID, intent.ID, perr)
 				return true
@@ -2476,6 +2566,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			errors.As(workCause, &ferr)
 		}
 		if t.turbo.Load() {
+			e.recordPuct(t, name, intent, token, "exhausted")
 			if perr := t.Store.SettleIntentClaim(intent.ID, token, "exhausted"); perr != nil {
 				log.Printf("[worker %s] task %s intent #%d failed to exhaust after failure loop: %v", name, t.ID, intent.ID, perr)
 				return true
@@ -2525,7 +2616,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		if err := t.Store.SettleIntentClaim(intent.ID, token, "exhausted"); err != nil {
 			log.Printf("[worker %s] task %s intent #%d failed to persist the timeout-settlement state: %v", name, t.ID, intent.ID, err)
 		} else {
-			e.checkpointUnfinished(t, worker, name, intent.ID, "the task was ending and this run was cancelled")
+			e.checkpointUnfinished(t, worker, name, intent.ID, db.StopTaskEnding+" and this run was cancelled")
 		}
 		log.Printf("[worker %s] task %s intent #%d ended by task-timeout settlement (exhausted), wrote back %s", name, t.ID, intent.ID, wrote)
 		e.touch(t.ID)
@@ -2552,8 +2643,8 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	if killed {
 		if err := t.Store.SettleIntentClaim(intent.ID, token, "stopped"); err != nil {
 			log.Printf("[worker %s] task %s intent #%d failed to persist the planner stop: %v", name, t.ID, intent.ID, err)
-		} else {
-			e.checkpointUnfinished(t, worker, name, intent.ID, "the planner stopped this intent; continue it only if its direction is still worth it")
+		} else if !errors.Is(workCause, agent.AbortSiblingWon) { // a checkpoint would offer the lost branch for continuation
+			e.checkpointUnfinished(t, worker, name, intent.ID, db.StopByPlanner+"; continue it only if its direction is still worth it")
 		}
 		log.Printf("[worker %s] task %s intent #%d killed (stopped)", name, t.ID, intent.ID)
 		e.touch(t.ID)
@@ -2570,7 +2661,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	case err != nil:
 		state, stop = "blocked", "the run ended on an error"
 		if isTaskLLMChainExhausted(err) {
-			stop = "no model of the task could answer"
+			stop = db.StopNoModel
 		}
 	case reason == harness.ReasonMaxTurns:
 		state, stop = "exhausted", "the turn limit of the run was reached"
@@ -2586,6 +2677,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	if state == "blocked" && isTaskLLMChainExhausted(err) {
 		stateErr = t.Store.SettleIntentClaimBlocked(intent.ID, token, db.IntentBlockedLLMQuota)
 	} else {
+		e.recordPuct(t, name, intent, token, state)
 		stateErr = t.Store.SettleIntentClaim(intent.ID, token, state)
 	}
 	if stateErr != nil {
@@ -2712,13 +2804,26 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 // stamps the claim no earlier than that, so its lease is counted from there.
 // Intents on hosts that banned this client stay open, and equal-priority intents
 // on high-pressure hosts defer to other equal-priority intents across page
-// boundaries while always keeping higher priorities ahead of lower ones.
+// boundaries while always keeping higher priorities ahead of lower ones. Both rules
+// depend on state outside the database, so a claim in one statement is only tried
+// while neither applies. All of this is the order of a task that nothing is known
+// about yet: claimPuct comes first.
 func (e *Engine) claimNext(t *Task, name string) (*db.Node, string, time.Time) {
 	hold, limit := e.banHold(t), 20
 	if hold != nil {
 		limit = banFrontier
 	}
 	high := e.hostBudget(t.ID).HighHosts()
+	if in, token, at := e.claimPuct(t, name, hold, high); in != nil {
+		return in, token, at
+	}
+	if hold == nil && len(high) == 0 {
+		claimedAt := time.Now()
+		if in, token, _ := t.Store.ClaimNextReadyIntent(name); in != nil {
+			return in, token, claimedAt
+		}
+		// Nothing was free. The walk below also waits for a row that is only locked now.
+	}
 	tryClaim := func(in *db.Node) (*db.Node, string, time.Time) {
 		claimedAt := time.Now()
 		if token, _ := t.Store.ClaimIntentToken(in.ID, name); token != "" {

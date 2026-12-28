@@ -31,6 +31,9 @@ func replaceWorkspaceResolved(ctx context.Context, cp confinedPath, write func(i
 		return err
 	}
 	defer dir.Close()
+	if wsBeforeWriteOpenHook != nil {
+		wsBeforeWriteOpenHook()
+	}
 	name := filepath.Base(rel)
 	old, err := dir.Lstat(name)
 	if err != nil && !os.IsNotExist(err) {
